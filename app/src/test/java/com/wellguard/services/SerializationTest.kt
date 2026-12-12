@@ -1,0 +1,78 @@
+package com.wellguard.services
+
+import com.wellguard.data.AppConfig
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+import org.junit.Assert.assertThrows
+
+class SerializationTest {
+
+  @Test
+  fun cycleStateRoundTrip() {
+    val original = CycleState(
+      packageName = "com.android.chrome",
+      phase = CycleState.Phase.FREEZE,
+      phaseStartedAt = 1000L,
+      phaseEndsAt = 2000L,
+      useWindowMinutes = 10.0,
+      freezeWindowMinutes = 60.0,
+    )
+    assertEquals(original, CycleState.fromJson(original.toJson()))
+  }
+
+  @Test
+  fun cycleStateInvalidPhaseThrows() {
+    assertThrows(IllegalArgumentException::class.java) {
+      CycleState.fromJson(
+        """{"packageName":"com.example","phase":"BOGUS","phaseStartedAt":1,"phaseEndsAt":2,"useWindowMinutes":1.0,"freezeWindowMinutes":2.0}""",
+      )
+    }
+  }
+
+  @Test
+  fun zenScheduleRoundTrip() {
+    val original = ZenSchedule(
+      startMinuteOfDay = 23 * 60,
+      endMinuteOfDay = 9 * 60,
+      daysOfWeek = listOf(1, 3),
+      allowedPackages = listOf("com.example.dialer", "com.example.sms"),
+      allowBrowser = true,
+      isActive = true,
+    )
+    assertEquals(original, ZenSchedule.fromJson(original.toJson()))
+  }
+
+  @Test
+  fun zenScheduleMissingBooleansDefaultFalse() {
+    val parsed = ZenSchedule.fromJson(
+      """{"startMinuteOfDay":600,"endMinuteOfDay":660,"daysOfWeek":[],"allowedPackages":["com.example"]}""",
+    )
+    assertFalse(parsed.allowBrowser)
+    assertFalse(parsed.isActive)
+    assertEquals(600, parsed.startMinuteOfDay)
+  }
+
+  @Test
+  fun zenStateRoundTrip() {
+    val original = ZenState(
+      sessionStartedAt = 111L,
+      sessionEndsAt = 222L,
+      suspendedByZen = listOf("com.example.one", "com.example.two"),
+    )
+    assertEquals(original, ZenState.fromJson(original.toJson()))
+  }
+
+  @Test
+  fun appConfigRoundTrip() {
+    val original = AppConfig(
+      packageName = "com.example.app",
+      appName = "Example",
+      useWindowMinutes = 0.3333,
+      freezeWindowMinutes = 60.0,
+      createdAt = 123456789L,
+      updatedAt = 987654321L,
+    )
+    assertEquals(original, AppConfig.fromJsonObject(original.toJsonObject()))
+  }
+}
