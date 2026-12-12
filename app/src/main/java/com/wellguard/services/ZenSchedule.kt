@@ -1,6 +1,7 @@
 package com.wellguard.services
 
 import android.content.Context
+import android.content.SharedPreferences
 import java.util.Calendar
 import org.json.JSONArray
 import org.json.JSONObject
@@ -64,6 +65,14 @@ class ZenScheduleStore(context: Context) {
 
   fun clear() {
     prefs.edit().remove(KEY).apply()
+  }
+
+  fun addChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+    prefs.registerOnSharedPreferenceChangeListener(listener)
+  }
+
+  fun removeChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+    prefs.unregisterOnSharedPreferenceChangeListener(listener)
   }
 
   private companion object {

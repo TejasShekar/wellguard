@@ -1,6 +1,7 @@
 package com.wellguard.services
 
 import android.content.Context
+import android.content.SharedPreferences
 import org.json.JSONObject
 
 data class CycleState(
@@ -58,6 +59,14 @@ class CycleStateStore(context: Context) {
       .filter { it.key.startsWith(KEY_PREFIX) && it.value is String }
       .mapNotNull { runCatching { CycleState.fromJson(it.value as String) }.getOrNull() }
       .filter { it.phase != CycleState.Phase.IDLE }
+
+  fun addChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+    prefs.registerOnSharedPreferenceChangeListener(listener)
+  }
+
+  fun removeChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+    prefs.unregisterOnSharedPreferenceChangeListener(listener)
+  }
 
   private fun key(packageName: String) = "$KEY_PREFIX$packageName"
 

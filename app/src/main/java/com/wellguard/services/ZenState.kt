@@ -1,6 +1,7 @@
 package com.wellguard.services
 
 import android.content.Context
+import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -50,6 +51,14 @@ class ZenStateStore(context: Context) {
   }
 
   fun isActive(): Boolean = prefs.contains(KEY)
+
+  fun addChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+    prefs.registerOnSharedPreferenceChangeListener(listener)
+  }
+
+  fun removeChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+    prefs.unregisterOnSharedPreferenceChangeListener(listener)
+  }
 
   private companion object {
     const val PREFS_NAME = "wellguard.zen.state"
