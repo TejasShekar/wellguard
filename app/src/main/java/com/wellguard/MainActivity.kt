@@ -3,14 +3,29 @@ package com.wellguard
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.material3.Text
+import androidx.lifecycle.ViewModelProvider
+import com.wellguard.ui.AppShell
+import com.wellguard.ui.gate.GateViewModel
+import com.wellguard.ui.theme.WellGuardTheme
 
 class MainActivity : ComponentActivity() {
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContent {
-            Text("WellGuard")
-        }
+  private lateinit var gateViewModel: GateViewModel
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    gateViewModel = ViewModelProvider(this)[GateViewModel::class.java]
+    setContent {
+      WellGuardTheme {
+        AppShell(gateViewModel = gateViewModel)
+      }
     }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    if (::gateViewModel.isInitialized) {
+      gateViewModel.refresh()
+    }
+  }
 }
