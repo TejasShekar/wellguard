@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wellguard.ui.gate.GateViewModel
 import com.wellguard.ui.gate.PermissionsScreen
+import com.wellguard.ui.guards.GuardsScreen
+import com.wellguard.ui.guards.GuardsViewModel
 import com.wellguard.ui.settings.SettingsScreen
 import com.wellguard.ui.theme.LocalWgPalette
 import com.wellguard.ui.theme.WgSpace
@@ -31,7 +33,7 @@ import com.wellguard.ui.theme.WgSpace
 private enum class Tab { Guards, Zen, Settings }
 
 @Composable
-fun AppShell(gateViewModel: GateViewModel) {
+fun AppShell(gateViewModel: GateViewModel, guardsViewModel: GuardsViewModel) {
   val palette = LocalWgPalette.current
   val gate by gateViewModel.gate.collectAsState()
   var error by rememberSaveable { mutableStateOf<String?>(null) }
@@ -52,7 +54,7 @@ fun AppShell(gateViewModel: GateViewModel) {
         }
         gate?.allGranted == false -> PermissionsScreen(gate!!, gateViewModel)
         else -> when (tab) {
-          Tab.Guards -> GuardsPlaceholder()
+          Tab.Guards -> GuardsScreen(viewModel = guardsViewModel, onError = { error = it })
           Tab.Zen -> ZenPlaceholder()
           Tab.Settings -> SettingsScreen(
             onRefresh = { gateViewModel.refresh() },
@@ -113,11 +115,6 @@ private fun TabBar(tab: Tab, onChange: (Tab) -> Unit) {
       }
     }
   }
-}
-
-@Composable
-private fun GuardsPlaceholder() {
-  Text("Guards")
 }
 
 @Composable
