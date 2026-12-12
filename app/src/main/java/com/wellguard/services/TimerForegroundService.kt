@@ -1,0 +1,467 @@
+package com.wellguard.services
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import com.wellguard.R
+import com.wellguard.receivers.DeviceAdminReceiver
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Owns the use/freeze cycle for a single packageName. One service instance
+ * multiplexes over any number of packages — each has its own CycleState
+ * persisted via CycleStateStore.
+ *
+ * Primary timer: Handler.postDelayed (accurate while service is alive).
+ * Fallback: AlarmManager.setExactAndAllowWhileIdle (Doze-safe; fires if
+ * the OEM kills the service). Both end up calling onPhaseTransition —
+ * whichever fires first wins, the other sees an already-progressed state
+ * and no-ops.
+ */
+class TimerForegroundService : Service() {
+
+  private val handler = Handler(Looper.getMainLooper())
+  private val pendingTransitions = mutableMapOf<String, Runnable>()
+  private val pendingWarnings = mutableMapOf<String, Runnable>()
+
+  private lateinit var store: CycleStateStore
+  private lateinit var dpm: DevicePolicyManager
+  private lateinit var alarmManager: AlarmManager
+  private lateinit var adminComponent: ComponentName
+  private lateinit var zenController: ZenController
+  private lateinit var zenScheduleStore: ZenScheduleStore
+
+  override fun onCreate() {
+    super.onCreate()
+    store = CycleStateStore(this)
+    dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+    alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    adminComponent = ComponentName(this, DeviceAdminReceiver::class.java)
+    zenController = ZenController(this)
+    zenScheduleStore = ZenScheduleStore(this)
+    ensureChannel()
+  }
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    val action = intent?.getStringExtra(EXTRA_ACTION) ?: ACTION_START
+    val packageName = intent?.getStringExtra(EXTRA_PACKAGE_NAME)
+
+    Log.i(TAG, "onStartCommand action=$action pkg=$packageName")
+
+    // startForeground must be called within a few seconds of startForegroundService —
+    // do this unconditionally so we don't get killed by ANR.
+    startForeground(NOTIFICATION_ID, buildNotification("WellGuard running"))
+
+    when (action) {
+      ACTION_START -> if (packageName != null) {
+        val useMin = intent.getDoubleExtra(EXTRA_USE_MINUTES, DEFAULT_USE_MIN)
+        val freezeMin = intent.getDoubleExtra(EXTRA_FREEZE_MINUTES, DEFAULT_FREEZE_MIN)
+        startCycle(packageName, useMin, freezeMin)
+      }
+      ACTION_STOP -> if (packageName != null) stopCycle(packageName)
+      ACTION_TRANSITION -> if (packageName != null) onPhaseTransition(packageName)
+      ACTION_RESUME -> {
+        resumeAllFromStore()
+        zenArm()
+      }
+      ACTION_ZEN_ARM -> zenArm()
+      ACTION_ZEN_START -> zenStart()
+      ACTION_ZEN_END -> zenEnd()
+      ACTION_ZEN_START_NOW ->
+        zenStartNow(
+          intent?.getDoubleExtra(EXTRA_DURATION_MINUTES, DEFAULT_ZEN_NOW_MIN)
+            ?: DEFAULT_ZEN_NOW_MIN
+        )
+    }
+
+    refreshNotification()
+
+    // Let the service exit only if there is genuinely no work: no active cycles
+    // AND no active Zen session. A future-armed Zen start alarm will restart us.
+    if (store.allActive().isEmpty() && !zenController.isActive()) {
+      Log.i(TAG, "no active cycles or Zen, stopping self")
+      stopForeground(STOP_FOREGROUND_REMOVE)
+      stopSelf()
+    }
+
+    return START_STICKY
+  }
+
+  override fun onBind(intent: Intent?) = null
+
+  override fun onDestroy() {
+    pendingTransitions.values.forEach { handler.removeCallbacks(it) }
+    pendingTransitions.clear()
+    pendingWarnings.values.forEach { handler.removeCallbacks(it) }
+    pendingWarnings.clear()
+    super.onDestroy()
+  }
+
+  // ----- Cycle lifecycle -----
+
+  private fun startCycle(packageName: String, useMin: Double, freezeMin: Double) {
+    val now = System.currentTimeMillis()
+    val state = CycleState(
+      packageName = packageName,
+      phase = CycleState.Phase.USE,
+      phaseStartedAt = now,
+      phaseEndsAt = now + (useMin * MS_PER_MINUTE).toLong(),
+      useWindowMinutes = useMin,
+      freezeWindowMinutes = freezeMin,
+    )
+    store.save(state)
+    applyPhase(state)
+    scheduleNextTransition(state)
+  }
+
+  private fun stopCycle(packageName: String) {
+    cancelScheduled(packageName)
+    // Always unsuspend on stop so the user isn't left with a frozen app.
+    runCatching { dpm.setPackagesSuspended(adminComponent, arrayOf(packageName), false) }
+      .onFailure { Log.w(TAG, "stopCycle: unsuspend failed: ${it.message}") }
+    store.clear(packageName)
+  }
+
+  private fun onPhaseTransition(packageName: String) {
+    val current = store.load(packageName) ?: run {
+      Log.w(TAG, "transition fired for $packageName but no state")
+      return
+    }
+    val now = System.currentTimeMillis()
+    if (now < current.phaseEndsAt - TRANSITION_SLOP_MS) {
+      Log.i(TAG, "transition for $packageName fired early (now=$now end=${current.phaseEndsAt}); ignoring")
+      return
+    }
+
+    val nextPhase = when (current.phase) {
+      CycleState.Phase.USE -> CycleState.Phase.FREEZE
+      CycleState.Phase.FREEZE -> CycleState.Phase.USE
+      CycleState.Phase.IDLE -> return
+    }
+    val nextDurationMs = when (nextPhase) {
+      CycleState.Phase.USE -> (current.useWindowMinutes * MS_PER_MINUTE).toLong()
+      CycleState.Phase.FREEZE -> (current.freezeWindowMinutes * MS_PER_MINUTE).toLong()
+      CycleState.Phase.IDLE -> 0L
+    }
+    val next = current.copy(
+      phase = nextPhase,
+      phaseStartedAt = now,
+      phaseEndsAt = now + nextDurationMs,
+    )
+    store.save(next)
+    applyPhase(next)
+    scheduleNextTransition(next)
+  }
+
+  /** Called on cold-start by BootReceiver. Replays all persisted active cycles. */
+  private fun resumeAllFromStore() {
+    val active = store.allActive()
+    Log.i(TAG, "resumeAllFromStore active=${active.size}")
+    val now = System.currentTimeMillis()
+    active.forEach { state ->
+      if (now >= state.phaseEndsAt) {
+        // We missed a transition while powered off; fast-forward.
+        onPhaseTransition(state.packageName)
+      } else {
+        applyPhase(state)
+        scheduleNextTransition(state)
+      }
+    }
+  }
+
+  // ----- Zen mode -----
+
+  /**
+   * (Re)arm Zen from the persisted schedule. Called after JS updates the
+   * schedule and on boot. Engages immediately if we're inside a window now,
+   * always (re)schedules the next start alarm.
+   */
+  private fun zenArm() {
+    val schedule = zenScheduleStore.load()
+    if (schedule == null || !schedule.isActive) {
+      if (zenController.isActive()) zenController.disengage()
+      cancelZenAlarms()
+      Log.i(TAG, "zenArm: no active schedule; cleared")
+      return
+    }
+    val now = System.currentTimeMillis()
+    if (ZenTime.isWithinWindow(schedule, now)) {
+      val ends = ZenTime.sessionEndMillis(schedule, now)
+      zenController.engage(schedule, ends)
+      armZenEnd(ends)
+    } else if (zenController.isActive()) {
+      // Stale session left over from a schedule change — end it.
+      zenController.disengage()
+    }
+    armZenStart(ZenTime.nextStartMillis(schedule, now))
+  }
+
+  /** Window-start alarm fired (or Handler equivalent). Engage if truly within. */
+  private fun zenStart() {
+    val schedule = zenScheduleStore.load() ?: return
+    if (!schedule.isActive) return
+    val now = System.currentTimeMillis()
+    if (ZenTime.isWithinWindow(schedule, now)) {
+      val ends = ZenTime.sessionEndMillis(schedule, now)
+      zenController.engage(schedule, ends)
+      armZenEnd(ends)
+    }
+    // Re-arm for the next occurrence.
+    armZenStart(ZenTime.nextStartMillis(schedule, now))
+  }
+
+  /** Window-end alarm fired, or AP/manual early-exit. Disengage + arm next start. */
+  private fun zenEnd() {
+    zenController.disengage()
+    val schedule = zenScheduleStore.load()
+    if (schedule != null && schedule.isActive) {
+      armZenStart(ZenTime.nextStartMillis(schedule, System.currentTimeMillis()))
+    }
+  }
+
+  /** Manual/test engage for a fixed duration using the current schedule's allowlist. */
+  private fun zenStartNow(durationMinutes: Double) {
+    val schedule = zenScheduleStore.load() ?: run {
+      Log.w(TAG, "zenStartNow: no schedule saved (need an allowlist)")
+      return
+    }
+    val now = System.currentTimeMillis()
+    val ends = now + (durationMinutes * MS_PER_MINUTE).toLong()
+    zenController.engage(schedule, ends)
+    armZenEnd(ends)
+  }
+
+  private fun armZenStart(at: Long) {
+    val pi = zenPendingIntent(ACTION_ZEN_START, ZEN_START_REQ)
+    scheduleExactAlarm(at, pi)
+    Log.i(TAG, "armZenStart at=$at")
+  }
+
+  private fun armZenEnd(at: Long) {
+    val pi = zenPendingIntent(ACTION_ZEN_END, ZEN_END_REQ)
+    scheduleExactAlarm(at, pi)
+    Log.i(TAG, "armZenEnd at=$at")
+  }
+
+  private fun cancelZenAlarms() {
+    alarmManager.cancel(zenPendingIntent(ACTION_ZEN_START, ZEN_START_REQ))
+    alarmManager.cancel(zenPendingIntent(ACTION_ZEN_END, ZEN_END_REQ))
+  }
+
+  private fun scheduleExactAlarm(at: Long, pi: PendingIntent) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+      alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+    } else {
+      alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+    }
+  }
+
+  private fun zenPendingIntent(action: String, requestCode: Int): PendingIntent {
+    val intent = Intent(this, TimerForegroundService::class.java).apply {
+      this.action = action
+      putExtra(EXTRA_ACTION, action)
+    }
+    return PendingIntent.getService(
+      this,
+      requestCode,
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+  }
+
+  // ----- Side effects -----
+
+  private fun applyPhase(state: CycleState) {
+    val suspended = state.phase == CycleState.Phase.FREEZE
+    runCatching {
+      dpm.setPackagesSuspended(adminComponent, arrayOf(state.packageName), suspended)
+    }.onFailure {
+      Log.e(TAG, "applyPhase failed for ${state.packageName}: ${it.message}")
+    }
+  }
+
+  // ----- Scheduling -----
+
+  private fun scheduleNextTransition(state: CycleState) {
+    cancelScheduled(state.packageName)
+    val delay = (state.phaseEndsAt - System.currentTimeMillis()).coerceAtLeast(0L)
+
+    // Primary: in-process Handler.
+    val runnable = Runnable {
+      val self = Intent(this, TimerForegroundService::class.java).apply {
+        putExtra(EXTRA_ACTION, ACTION_TRANSITION)
+        putExtra(EXTRA_PACKAGE_NAME, state.packageName)
+      }
+      startService(self)
+    }
+    handler.postDelayed(runnable, delay)
+    pendingTransitions[state.packageName] = runnable
+
+    // Fallback: AlarmManager for Doze-safe wake.
+    val pi = transitionPendingIntent(state.packageName)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+      alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, state.phaseEndsAt, pi)
+    } else {
+      alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, state.phaseEndsAt, pi)
+    }
+
+    // Warning: fire a heads-up notification shortly before USE→FREEZE so the
+    // user can save in-progress work. Skip if phase is too short (dev cycles)
+    // or if the phase is FREEZE (unfreezing is not lossy).
+    if (state.phase == CycleState.Phase.USE) {
+      scheduleFreezeWarning(state)
+    }
+  }
+
+  private fun scheduleFreezeWarning(state: CycleState) {
+    val phaseDurationMs = state.phaseEndsAt - state.phaseStartedAt
+    // Skip only if the phase is shorter than the lead — otherwise the warning
+    // would fire before or at the same moment the phase started.
+    if (phaseDurationMs <= WARNING_LEAD_MS) {
+      Log.i(TAG, "skipping freeze warning (phase=${phaseDurationMs}ms <= lead=${WARNING_LEAD_MS}ms)")
+      return
+    }
+
+    val warnAt = state.phaseEndsAt - WARNING_LEAD_MS
+    val delay = (warnAt - System.currentTimeMillis()).coerceAtLeast(0L)
+    Log.i(TAG, "scheduled freeze warning for ${state.packageName} in ${delay}ms")
+    val warning = Runnable { showFreezeWarning(state.packageName) }
+    handler.postDelayed(warning, delay)
+    pendingWarnings[state.packageName] = warning
+  }
+
+  private fun showFreezeWarning(packageName: String) {
+    Log.i(TAG, "firing freeze warning for $packageName")
+    val seconds = WARNING_LEAD_MS / 1000
+    val notification = NotificationCompat.Builder(this, WARNING_CHANNEL_ID)
+      .setContentTitle("WellGuard")
+      .setContentText("$packageName freezes in ${seconds}s — save your work")
+      .setSmallIcon(R.mipmap.ic_launcher)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setCategory(NotificationCompat.CATEGORY_REMINDER)
+      .setAutoCancel(true)
+      .setTimeoutAfter(WARNING_LEAD_MS)
+      .build()
+    getSystemService(NotificationManager::class.java)
+      .notify(warningNotificationId(packageName), notification)
+  }
+
+  private fun cancelScheduled(packageName: String) {
+    pendingTransitions.remove(packageName)?.let { handler.removeCallbacks(it) }
+    alarmManager.cancel(transitionPendingIntent(packageName))
+    pendingWarnings.remove(packageName)?.let { handler.removeCallbacks(it) }
+    getSystemService(NotificationManager::class.java)
+      .cancel(warningNotificationId(packageName))
+  }
+
+  private fun warningNotificationId(packageName: String): Int =
+    WARNING_NOTIFICATION_BASE + (packageName.hashCode() and 0x7FFF)
+
+  private fun transitionPendingIntent(packageName: String): PendingIntent {
+    val intent = Intent(this, TimerForegroundService::class.java).apply {
+      action = "$ACTION_TRANSITION:$packageName"
+      putExtra(EXTRA_ACTION, ACTION_TRANSITION)
+      putExtra(EXTRA_PACKAGE_NAME, packageName)
+    }
+    return PendingIntent.getService(
+      this,
+      packageName.hashCode(),
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+  }
+
+  // ----- Notification -----
+
+  private fun ensureChannel() {
+    val mgr = getSystemService(NotificationManager::class.java)
+    if (mgr.getNotificationChannel(CHANNEL_ID) == null) {
+      mgr.createNotificationChannel(
+        NotificationChannel(CHANNEL_ID, "WellGuard cycle", NotificationManager.IMPORTANCE_LOW)
+          .apply { description = "Persistent notification while a cycle is running" }
+      )
+    }
+    if (mgr.getNotificationChannel(WARNING_CHANNEL_ID) == null) {
+      mgr.createNotificationChannel(
+        NotificationChannel(
+          WARNING_CHANNEL_ID,
+          "Freeze warnings",
+          NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+          description = "Heads-up alert shortly before an app is about to freeze"
+        }
+      )
+    }
+  }
+
+  private fun refreshNotification() {
+    val active = store.allActive()
+    val zenActive = zenController.isActive()
+    val body = when {
+      zenActive && active.isEmpty() -> "Zen mode active"
+      zenActive -> "Zen active · ${active.size} cycle(s)"
+      active.isEmpty() -> "Idle"
+      active.size == 1 -> {
+        val s = active.first()
+        val endsAt = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(s.phaseEndsAt))
+        "${s.packageName} · ${s.phase.name.lowercase()} until $endsAt"
+      }
+      else -> "${active.size} cycles running"
+    }
+    val mgr = getSystemService(NotificationManager::class.java)
+    mgr.notify(NOTIFICATION_ID, buildNotification(body))
+  }
+
+  private fun buildNotification(body: String) =
+    NotificationCompat.Builder(this, CHANNEL_ID)
+      .setContentTitle("WellGuard")
+      .setContentText(body)
+      .setSmallIcon(R.mipmap.ic_launcher)
+      .setOngoing(true)
+      .setPriority(NotificationCompat.PRIORITY_LOW)
+      .build()
+
+  companion object {
+    private const val TAG = "WellGuardTimer"
+    private const val CHANNEL_ID = "wellguard_timer"
+    private const val WARNING_CHANNEL_ID = "wellguard_warnings"
+    private const val NOTIFICATION_ID = 9101
+    private const val WARNING_NOTIFICATION_BASE = 9200
+    private const val MS_PER_MINUTE = 60_000L
+    private const val TRANSITION_SLOP_MS = 500L
+    private const val WARNING_LEAD_MS = 10_000L
+    private const val DEFAULT_USE_MIN = 10.0
+    private const val DEFAULT_FREEZE_MIN = 60.0
+    private const val DEFAULT_ZEN_NOW_MIN = 1.0
+    private const val ZEN_START_REQ = 7001
+    private const val ZEN_END_REQ = 7002
+
+    const val EXTRA_ACTION = "action"
+    const val EXTRA_PACKAGE_NAME = "packageName"
+    const val EXTRA_USE_MINUTES = "useMinutes"
+    const val EXTRA_FREEZE_MINUTES = "freezeMinutes"
+    const val EXTRA_DURATION_MINUTES = "durationMinutes"
+
+    const val ACTION_START = "start"
+    const val ACTION_STOP = "stop"
+    const val ACTION_TRANSITION = "transition"
+    const val ACTION_RESUME = "resume"
+    const val ACTION_ZEN_ARM = "zen_arm"
+    const val ACTION_ZEN_START = "zen_start"
+    const val ACTION_ZEN_END = "zen_end"
+    const val ACTION_ZEN_START_NOW = "zen_start_now"
+  }
+}
