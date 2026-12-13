@@ -13,6 +13,23 @@ and the designs for features that aren't built yet. The code says *what*; this s
 so that whoever picks this up next (including future-you after a long gap) doesn't have to
 re-derive it or repeat a dead end.
 
+## Native validation status (2026-12-13)
+
+Hardware-validated on a Zenfone Max Pro M1 (stock-class Android 11, Device
+Owner set): permission gate, 1-min cycles via UI (exact 60s transitions,
+dual-timer dedupe observed in logcat), Zen engage/disengage (26 suspended,
+2 system-critical refused), and reboot resume. Two measured platform facts:
+reboot resume is **unlock-gated** (BOOT_COMPLETED held until first unlock —
+credential-encrypted prefs; DPM suspensions persist across reboot, so there
+is no enforcement hole while locked), and shell-granted usage-stats appops
+do not persist across reboot (test-harness artifact; the in-app Settings
+grant persists).
+
+Target devices going forward: **stock/near-stock Android** (Pixel, Motorola,
+Nothing class). Aggressive-OEM-skin battery-kill testing (OnePlus/Xiaomi/
+Samsung on stock ROMs) is scheduled into the **alpha release cycle** via
+contributor devices (see RELEASING.md "Alpha OEM battery-kill testing").
+
 Companion docs: [`CLAUDE.md`](./CLAUDE.md) (architecture + data models),
 [`RELEASING.md`](./RELEASING.md) (how to ship), [`README.md`](./README.md) (public pitch).
 

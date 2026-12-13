@@ -24,7 +24,7 @@ WellGuard runs as an Android **Device Owner** (set once over ADB). That privileg
 
 ## Status & roadmap
 
-**In this alpha:** the cycle engine, Zen mode, the permission gate, and a minimal-mono light/dark UI — native Kotlin/Compose throughout.
+**In this alpha:** the cycle engine, Zen mode, the permission gate, and a minimal-mono light/dark UI — native Kotlin/Compose throughout. Developed and hardware-validated on stock/near-stock Android (Pixel, Motorola, Nothing class). Aggressive OEM skins (OnePlus/OxygenOS, Xiaomi/MIUI-HyperOS, Samsung/One UI) are scheduled for alpha-cycle battery-kill testing via contributor devices — see RELEASING.md.
 
 **Planned (v2):**
 - **Accountability** — schedule changes and emergency unblocks put behind either a long non-cancellable cooling-off delay or approval from a trusted person via offline TOTP. No backend either way.
@@ -141,7 +141,7 @@ Issues and PRs welcome. This is early alpha — expect rough edges and moving AP
 - Roadmap, design decisions, known gaps, and open problems — [`ROADMAP.md`](./ROADMAP.md)
 - Maintainer release steps (signing, building the APK, cutting a GitHub Release) — [`RELEASING.md`](./RELEASING.md)
 
-**Best place to help right now:** WellGuard's foreground service has only been tested on an emulator. If you can run it on a real OnePlus, Xiaomi, or Samsung device and report whether cycles survive aggressive battery optimization, that's the most valuable contribution available.
+**Best place to help right now:** the cycle/Zen/reboot paths are hardware-validated on stock-class Android (Zenfone, Android 11). The remaining unknown is aggressive OEM battery killing (OnePlus, Xiaomi, Samsung skins) — if you have such a device on its stock ROM, running the alpha OEM test in RELEASING.md is the most valuable contribution available.
 
 ## License
 

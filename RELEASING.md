@@ -179,3 +179,34 @@ Then repeat steps 4–6. The keystore never changes — same key, forever.
 There is no recovery. A new key produces a different app identity, so existing installs
 can't be updated — users would have to uninstall and reinstall. This is why step 3 exists.
 Back it up.
+
+---
+
+## Alpha OEM battery-kill testing (scheduled)
+
+WellGuard is developed and validated on stock/near-stock Android (Pixel,
+Motorola, Nothing class). Aggressive OEM skins — OnePlus (OxygenOS), Xiaomi
+(MIUI/HyperOS), Samsung (One UI) — have their own background-process killers
+on top of Android's battery optimization, and the service watchdog's
+resilience against them can only be proven on those devices. This testing is
+scheduled as part of the alpha release cycle, via contributor devices.
+
+For each alpha candidate, recruit/confirm at least one tester per OEM skin
+(stock ROM only — custom ROMs like Havoc/LineageOS behave like stock Android
+for this purpose and don't count). Tester procedure:
+
+1. Factory-reset/spare device preferred; complete the in-app gate
+   (Device Owner via ADB, usage access, battery whitelist per
+   [dontkillmyapp.com](https://dontkillmyapp.com) steps for that OEM).
+2. Configure a 1-min use / 1-min freeze guard on a test app; leave the cycle
+   running with the screen off for at least 2 hours (overnight ideal).
+3. Check transitions kept firing roughly on time (guarded app's frozen state
+   over the window; WellGuard notification stays posted).
+4. Optionally repeat with the OEM's extra steps (autostart permission,
+   "no restrictions" battery, recents lock) and note which were needed.
+
+File results with the **OEM battery test** issue template: device model, OEM
+skin + version, Android version, extra steps taken, whether transitions
+survived, and logcat excerpt (`adb logcat | grep WellGuard`) if they didn't.
+Failures here feed the setup gate copy (per-OEM extra-step hints) before
+stable.
