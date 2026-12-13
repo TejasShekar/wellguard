@@ -86,6 +86,34 @@ class PendingChangeTest {
   }
 
   @Test
+  fun createProfileRoundTrip() {
+    val payload = ZenSchedule(
+      startMinuteOfDay = 1380,
+      endMinuteOfDay = 540,
+      daysOfWeek = emptyList(),
+      allowedPackages = listOf("com.example.dialer"),
+      allowBrowser = false,
+      isActive = true,
+      id = "p2",
+      name = "Weekend",
+    ).toJson()
+    val original = change(PendingChange.Type.CREATE_PROFILE, payload = payload)
+    assertEquals(original, PendingChange.fromJson(original.toJson()))
+  }
+
+  @Test
+  fun switchProfileRoundTrip() {
+    val original = change(PendingChange.Type.SWITCH_PROFILE, payload = "p2")
+    assertEquals(original, PendingChange.fromJson(original.toJson()))
+  }
+
+  @Test
+  fun deleteProfileRoundTrip() {
+    val original = change(PendingChange.Type.DELETE_PROFILE, payload = "p2")
+    assertEquals(original, PendingChange.fromJson(original.toJson()))
+  }
+
+  @Test
   fun delayIsSevenDays() {
     assertEquals(604800000L, PendingRepository.DELAY_MS)
   }

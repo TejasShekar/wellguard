@@ -21,6 +21,8 @@ data class ZenSchedule(
   val allowedPackages: List<String>,
   val allowBrowser: Boolean,
   val isActive: Boolean,
+  val id: String = "default",
+  val name: String = "Default",
 ) {
   /** True when [end] is at or before [start] on the clock, i.e. the window spans midnight. */
   val wrapsMidnight: Boolean get() = endMinuteOfDay <= startMinuteOfDay
@@ -32,6 +34,8 @@ data class ZenSchedule(
     put("allowedPackages", JSONArray(allowedPackages))
     put("allowBrowser", allowBrowser)
     put("isActive", isActive)
+    put("id", id)
+    put("name", name)
   }.toString()
 
   companion object {
@@ -44,6 +48,8 @@ data class ZenSchedule(
         allowedPackages = o.getJSONArray("allowedPackages").toStringList(),
         allowBrowser = o.optBoolean("allowBrowser", false),
         isActive = o.optBoolean("isActive", false),
+        id = o.optString("id", "default"),
+        name = o.optString("name", "Default"),
       )
     }
 
@@ -57,15 +63,67 @@ class ZenScheduleStore(context: Context) {
     context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
   fun save(schedule: ZenSchedule) {
-    prefs.edit().putString(KEY, schedule.toJson()).apply()
+    prefs.edit().putString(key(schedule.id), schedule.toJson()).apply()
   }
 
-  fun load(): ZenSchedule? =
-    prefs.getString(KEY, null)?.let { runCatching { ZenSchedule.fromJson(it) }.getOrNull() }
+  fun loadById(id: String): ZenSchedule? =
+    prefs.getString(key(id), null)
+      ?.let { runCatching { ZenSchedule.fromJson(it) }.getOrNull() }
+      ?: legacySchedule()?.takeIf { it.id == id }
+
+  fun loadActive(): ZenSchedule? {
+    val activeId = prefs.getString(KEY_ACTIVE_ID, null)
+    if (activeId != null) {
+      loadById(activeId)?.let { return it }
+    }
+    return loadById("default") ?: legacySchedule()
+  }
+
+  fun load(): ZenSchedule? = loadActive()
+
+  fun allProfiles(): List<ZenSchedule> {
+    val profiles = prefs.all.entries
+      .filter { it.key.startsWith(KEY_PREFIX) && it.value is String }
+      .mapNotNull { runCatching { ZenSchedule.fromJson(it.value as String) }.getOrNull() }
+      .toMutableList()
+    if (profiles.none { it.id == "default" }) {
+      legacySchedule()?.let { profiles.add(it) }
+    }
+    return profiles.sortedBy { it.name.lowercase() }
+  }
+
+  fun setActiveId(id: String) {
+    if (allProfiles().any { it.id == id }) {
+      prefs.edit().putString(KEY_ACTIVE_ID, id).apply()
+    }
+  }
+
+  fun activeId(): String? = loadActive()?.id
+
+  fun delete(id: String) {
+    val editor = prefs.edit().remove(key(id))
+    if (id == "default") {
+      editor.remove(LEGACY_KEY)
+    }
+    if (prefs.getString(KEY_ACTIVE_ID, null) == id) {
+      editor.remove(KEY_ACTIVE_ID)
+    }
+    editor.apply()
+  }
 
   fun clear() {
-    prefs.edit().remove(KEY).apply()
+    val editor = prefs.edit()
+    prefs.all.keys
+      .filter { it.startsWith(KEY_PREFIX) || it == KEY_ACTIVE_ID || it == LEGACY_KEY }
+      .forEach { editor.remove(it) }
+    editor.apply()
   }
+
+  private fun legacySchedule(): ZenSchedule? =
+    prefs.getString(LEGACY_KEY, null)
+      ?.let { runCatching { ZenSchedule.fromJson(it) }.getOrNull() }
+
+  private fun key(id: String) = "$KEY_PREFIX$id"
 
   fun addChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
     prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -77,7 +135,9 @@ class ZenScheduleStore(context: Context) {
 
   private companion object {
     const val PREFS_NAME = "wellguard.zen"
-    const val KEY = "schedule"
+    const val KEY_PREFIX = "schedule:"
+    const val KEY_ACTIVE_ID = "activeId"
+    const val LEGACY_KEY = "schedule"
   }
 }
 
@@ -107,12 +167,12 @@ object ZenTime {
   fun isWithinWindow(schedule: ZenSchedule, nowMillis: Long): Boolean {
     if (!schedule.isActive) return false
     val now = Calendar.getInstance().apply { timeInMillis = nowMillis }
-    val nowMin = minuteOfDay(now)
 
     val inBand =
       if (!schedule.wrapsMidnight) {
-        nowMin >= schedule.startMinuteOfDay && nowMin < schedule.endMinuteOfDay
+        nowMin(schedule, now)
       } else {
+        val nowMin = minuteOfDay(now)
         nowMin >= schedule.startMinuteOfDay || nowMin < schedule.endMinuteOfDay
       }
     if (!inBand) return false
@@ -120,10 +180,15 @@ object ZenTime {
     // Which calendar day did THIS window instance start on? If we are in the
     // post-midnight tail of a wrapping window, the start day was yesterday.
     val startDay = (now.clone() as Calendar)
-    if (schedule.wrapsMidnight && nowMin < schedule.endMinuteOfDay) {
+    if (schedule.wrapsMidnight && minuteOfDay(now) < schedule.endMinuteOfDay) {
       startDay.add(Calendar.DAY_OF_YEAR, -1)
     }
     return schedule.daysOfWeek.isEmpty() || schedule.daysOfWeek.contains(dayOfWeek(startDay))
+  }
+
+  private fun nowMin(schedule: ZenSchedule, now: Calendar): Boolean {
+    val nowMin = minuteOfDay(now)
+    return nowMin >= schedule.startMinuteOfDay && nowMin < schedule.endMinuteOfDay
   }
 
   /** First future instant (> now) whose clock time equals [minute]. */
@@ -143,7 +208,7 @@ object ZenTime {
       }
       val start = atMinuteOfDay(day, schedule.startMinuteOfDay)
       if (start.timeInMillis <= nowMillis) continue
-      if (schedule.daysOfWeek.isEmpty() || schedule.daysOfWeek.contains(dayOfWeek(start))) {
+      if (schedule.daysOfWeek.isEmpty() || schedule.daysOfWeek.contains(dayOfWeek(day))) {
         return start.timeInMillis
       }
     }

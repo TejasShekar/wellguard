@@ -49,6 +49,18 @@ class PendingRepository(context: Context) {
     enqueue(PendingChange.Type.END_ZEN_NOW, null, null)
   }
 
+  fun requestCreateProfile(schedule: ZenSchedule) {
+    enqueue(PendingChange.Type.CREATE_PROFILE, null, schedule.toJson())
+  }
+
+  fun requestSwitchProfile(profileId: String) {
+    enqueue(PendingChange.Type.SWITCH_PROFILE, null, profileId)
+  }
+
+  fun requestDeleteProfile(profileId: String) {
+    enqueue(PendingChange.Type.DELETE_PROFILE, null, profileId)
+  }
+
   fun pendingFor(type: PendingChange.Type, packageName: String?): PendingChange? =
     _pending.value.firstOrNull { it.type == type && it.packageName == packageName }
 

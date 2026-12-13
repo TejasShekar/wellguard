@@ -13,7 +13,7 @@ data class PendingChange(
   val effectiveAt: Long,
 ) {
 
-  enum class Type { STOP_CYCLE, REMOVE_GUARD, SAVE_ZEN, CLEAR_ZEN, END_ZEN_NOW }
+  enum class Type { STOP_CYCLE, REMOVE_GUARD, SAVE_ZEN, CLEAR_ZEN, END_ZEN_NOW, CREATE_PROFILE, SWITCH_PROFILE, DELETE_PROFILE }
 
   fun isDue(now: Long): Boolean = effectiveAt <= now
 

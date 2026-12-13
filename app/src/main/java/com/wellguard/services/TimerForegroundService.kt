@@ -367,8 +367,11 @@ class TimerForegroundService : Service() {
       PendingChange.Type.SAVE_ZEN -> {
         val payload = change.payload
         if (payload != null) {
-          zenScheduleStore.save(ZenSchedule.fromJson(payload))
-          zenArm()
+          val parsed = ZenSchedule.fromJson(payload)
+          zenScheduleStore.save(parsed)
+          if (zenScheduleStore.activeId() == parsed.id) {
+            zenArm()
+          }
         }
       }
       PendingChange.Type.CLEAR_ZEN -> {
@@ -376,6 +379,29 @@ class TimerForegroundService : Service() {
         zenArm()
       }
       PendingChange.Type.END_ZEN_NOW -> zenEnd()
+      PendingChange.Type.CREATE_PROFILE -> {
+        val payload = change.payload
+        if (payload != null) {
+          zenScheduleStore.save(ZenSchedule.fromJson(payload))
+        }
+      }
+      PendingChange.Type.SWITCH_PROFILE -> {
+        val profileId = change.payload
+        if (profileId != null) {
+          zenScheduleStore.setActiveId(profileId)
+          zenArm()
+        }
+      }
+      PendingChange.Type.DELETE_PROFILE -> {
+        val profileId = change.payload
+        if (profileId != null) {
+          val wasActive = zenScheduleStore.activeId() == profileId
+          zenScheduleStore.delete(profileId)
+          if (wasActive) {
+            zenArm()
+          }
+        }
+      }
     }
   }
 

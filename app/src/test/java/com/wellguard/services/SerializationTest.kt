@@ -75,4 +75,28 @@ class SerializationTest {
     )
     assertEquals(original, AppConfig.fromJsonObject(original.toJsonObject()))
   }
+
+  @Test
+  fun zenScheduleWithIdAndNameRoundTrip() {
+    val original = ZenSchedule(
+      startMinuteOfDay = 22 * 60,
+      endMinuteOfDay = 8 * 60,
+      daysOfWeek = listOf(1, 2, 3, 4, 5),
+      allowedPackages = listOf("com.example.dialer"),
+      allowBrowser = false,
+      isActive = true,
+      id = "profile-123",
+      name = "Weekday focus",
+    )
+    assertEquals(original, ZenSchedule.fromJson(original.toJson()))
+  }
+
+  @Test
+  fun zenScheduleLegacyJsonDefaultsIdAndName() {
+    val parsed = ZenSchedule.fromJson(
+      """{"startMinuteOfDay":600,"endMinuteOfDay":660,"daysOfWeek":[],"allowedPackages":["com.example"],"allowBrowser":true,"isActive":false}""",
+    )
+    assertEquals("default", parsed.id)
+    assertEquals("Default", parsed.name)
+  }
 }

@@ -71,5 +71,8 @@ object PendingNotifier {
     PendingChange.Type.SAVE_ZEN -> "Zen schedule change"
     PendingChange.Type.CLEAR_ZEN -> "Clear Zen schedule"
     PendingChange.Type.END_ZEN_NOW -> "End current Zen session"
+    PendingChange.Type.CREATE_PROFILE -> "New Zen profile"
+    PendingChange.Type.SWITCH_PROFILE -> "Switch Zen profile"
+    PendingChange.Type.DELETE_PROFILE -> "Delete Zen profile"
   }
 }

@@ -17,11 +17,15 @@ class ZenRepository(context: Context) {
   private val _schedule = MutableStateFlow(scheduleStore.load())
   val schedule: StateFlow<ZenSchedule?> = _schedule.asStateFlow()
 
+  private val _profiles = MutableStateFlow(scheduleStore.allProfiles())
+  val profiles: StateFlow<List<ZenSchedule>> = _profiles.asStateFlow()
+
   private val _isActive = MutableStateFlow(stateStore.isActive())
   val isActive: StateFlow<Boolean> = _isActive.asStateFlow()
 
   private val scheduleListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
     _schedule.value = scheduleStore.load()
+    _profiles.value = scheduleStore.allProfiles()
   }
 
   private val stateListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -35,13 +39,39 @@ class ZenRepository(context: Context) {
 
   fun setSchedule(schedule: ZenSchedule) {
     scheduleStore.save(schedule)
+    scheduleStore.setActiveId(schedule.id)
     _schedule.value = schedule
+    _profiles.value = scheduleStore.allProfiles()
+    sendServiceAction(TimerForegroundService.ACTION_ZEN_ARM)
+  }
+
+  fun saveProfile(schedule: ZenSchedule) {
+    scheduleStore.save(schedule)
+    _profiles.value = scheduleStore.allProfiles()
+    if (scheduleStore.activeId() == schedule.id) {
+      _schedule.value = schedule
+      sendServiceAction(TimerForegroundService.ACTION_ZEN_ARM)
+    }
+  }
+
+  fun setActiveProfile(id: String) {
+    scheduleStore.setActiveId(id)
+    _schedule.value = scheduleStore.load()
+    _profiles.value = scheduleStore.allProfiles()
+    sendServiceAction(TimerForegroundService.ACTION_ZEN_ARM)
+  }
+
+  fun deleteProfile(id: String) {
+    scheduleStore.delete(id)
+    _schedule.value = scheduleStore.load()
+    _profiles.value = scheduleStore.allProfiles()
     sendServiceAction(TimerForegroundService.ACTION_ZEN_ARM)
   }
 
   fun clearSchedule() {
     scheduleStore.clear()
     _schedule.value = null
+    _profiles.value = emptyList()
     sendServiceAction(TimerForegroundService.ACTION_ZEN_ARM)
   }
 
