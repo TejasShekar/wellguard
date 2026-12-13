@@ -21,7 +21,7 @@ alternatives, and the v2 plan live in [`ROADMAP.md`](./ROADMAP.md).
 - `data/UsageStatsRepository.kt`, `services/CycleController.kt`, `services/ZenRepository.kt` — thin bridges from UI to service; the two Zen/Cycle ones expose StateFlows fed by store change listeners. `ZenRepository` also exposes `profiles` (all ZenSchedules); `setSchedule` saves + activates, `saveProfile` saves without activating.
 - `services/PendingChangeStore.kt` / `PendingRepository.kt` / `PendingNotifier.kt` — delayed recovery: weakening actions queue as `PendingChange`s in `wellguard.pending` (re-request replaces same type+package), apply in the service at `effectiveAt` (exact alarm; also checked on boot-resume, and BootReceiver wakes the service when only pendings exist). `PendingRepository.DELAY_MS` (7 days) is the single delay source. Types: STOP_CYCLE, REMOVE_GUARD, SAVE_ZEN, CLEAR_ZEN, END_ZEN_NOW, CREATE_PROFILE, SWITCH_PROFILE, DELETE_PROFILE.
 - `ui/` — Compose: `theme/` (minimal-mono palette ported from RN), `gate/`, `guards/`, `zen/` (incl. focus profiles), `insights/`, `settings/`, shared components (incl. `DelayedConfirmDialog`), `AppShell`.
-- `MainActivity` owns the three ViewModels (created via `ViewModelProvider`)
+- `MainActivity` owns the ViewModels (gate/guards/zen/insights) (created via `ViewModelProvider`)
   and refreshes the permission gate on `onResume`.
 
 ## Hard rules
@@ -39,6 +39,8 @@ alternatives, and the v2 plan live in [`ROADMAP.md`](./ROADMAP.md).
 - DPM-suspended apps cannot launch, so the (future) AccessibilityService
   fallback and DPM enforcement are mutually exclusive — never run both.
 - Weakening changes are delayed 7 days via pendings: stop/remove guard, edit/clear Zen, end Zen early, create/switch/delete profiles. The first-ever guard/profile is instant (it can only tighten). Starting cycles and Zen test-starts stay instant.
+- **No master key, no instant removal.** A universal/creator unlock key and an instant in-app Remove button were both considered and rejected (attack-vector/social-engineering/OSS-trust reasons in ROADMAP §2). Removal paths stay deliberately effortful: queued delayed removal (planned `REMOVE_APP`), Settings Device Owner removal, ADB, factory reset. If a break-glass lane is ever revisited, the only acceptable shape is opt-in at setup, per-install asymmetric signed tokens — see ROADMAP §2.
+- **Pendings are wall-clock based today — known tamper hole.** A user changing date/time in Settings can force-apply pendings early. Monotonic elapsed-time accumulation is planned hardening (ROADMAP §7); do not build new wall-clock-dependent security decisions on `effectiveAt` alone.
 
 ## Build / test
 
@@ -67,3 +69,5 @@ absent (see RELEASING.md).
    reboot mid-cycle and confirm it resumes.
 4. 1-minute Zen test window ("Test: start 1 min"): non-allowlisted apps
    suspend and restore on exit; mid-FREEZE apps stay frozen after Zen ends.
+5. Delayed-change check: queue a stop from the UI; verify the pending persisted at exactly +7d, the ongoing notification posted, and the cycle unaffected. (Due-apply is unit-tested; live clock-jump was denied on production builds.)
+6. Locked-reboot check: reboot with an active cycle; confirm resume fires at first unlock (`WellGuardBoot` log) and the phase fast-forwards. Shell-granted usage appops may revert across reboot in tests — re-grant (`cmd appops set --uid …`) or use the in-app Settings grant.

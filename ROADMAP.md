@@ -44,32 +44,20 @@ contributor devices (see RELEASING.md "Alpha OEM battery-kill testing").
 
 ## 1. Where things stand
 
-### Built and validated on-device (Pixel 9 AVD, API 36)
+### Built and validated (native — Zenfone Max Pro M1, Android 11, Device Owner)
 
-| Area | Status | Evidence |
-|---|---|---|
-| DevicePolicy TurboModule (suspend/unsuspend, Device Owner checks) | Done | Instagram/Chrome blocked + unblocked from JS |
-| `TimerForegroundService` use→freeze cycle engine | Done | Survives reboot; Doze transition fired +17ms late; two packages cycling concurrently transitioned 70ms apart |
-| Permission gate / onboarding | Done | Device Owner, notifications, usage access, battery-opt whitelist, DO-prereqs checklist |
-| Zen mode (allowlist morning-block) | Done | Engage: `suspended=18 failed=3`. Disengage: `unsuspended=18 keptFrozen=0` |
-| UI — minimal-mono, light/dark, tab shell | Done | Guards / Zen / Settings |
-| OSS packaging — GPL-3.0, README, release signing | Done | `keystore.properties` wiring falls back to debug signing on fresh clones |
+Cycle engine, Zen + focus profiles, delayed changes (queue path), insights, permission gate, reboot resume (unlock-gated) — all hardware-validated; see "Native validation status" above for evidence and measured platform facts. `v0.1.0-alpha` is published (debug-signed pre-release; see RELEASING.md).
 
-### Not validated
+### Remaining gaps
 
-- **OEM battery-optimization kill resilience.** The emulator would not let us kill the
-  foreground service (`adb root` refused on a production build; `kill` → "Operation not
-  permitted"), so the `START_STICKY` + AlarmManager watchdog restart path is **untested**.
-  This is the single highest-risk unknown, and it can only be tested on a real
-  OnePlus/Xiaomi/Samsung device. See [dontkillmyapp.com](https://dontkillmyapp.com).
-- **Long-horizon Zen.** Zen was validated with short (1-minute) windows. A real overnight
-  23:00→09:00 window crossing midnight, through a reboot, has not been run end-to-end.
+- **OEM battery-kill resilience** (OnePlus/Xiaomi/Samsung stock skins) — scheduled alpha-cycle testing via contributor devices (RELEASING.md). Custom ROMs (Havoc/LineageOS) behave like stock here and don't count.
+- **Long-horizon Zen.** Validated with 1-minute windows; a real overnight 23:00→09:00 window through a reboot has not been run end-to-end.
+- **Due-apply live capture.** Applying a pending at its effectiveAt is unit-tested + reuses hardware-proven stop/zen paths; forcing it live via device clock jump was denied on production builds.
+- **Signed release build.** First properly signed release awaits the maintainer keystore (own-terminal generation, RELEASING.md §1–3); debug-signed alpha testers will need reinstall + Device Owner re-setup when it lands.
 
 ### Immediate next step
 
-Cut `v0.1.0-alpha` — the only blocker is generating the release keystore, which must happen
-in the maintainer's own terminal (the password must never enter a log or tool call). Full
-procedure in [`RELEASING.md`](./RELEASING.md).
+Land the hardening block in §7 (monotonic-clock pendings, `REMOVE_APP`, essential-apps interlock, consent screen), then cut the first properly signed alpha to contributor OEM testers.
 
 ---
 
@@ -149,10 +137,20 @@ ethically defensible.
 
 ### Recommended build order for v2
 
-1. **Time-delayed self-recovery first.** Simpler, no second party, no dead end, and it
-   closes the "user weakens their own rules on impulse" hole on its own. Ship it, live with
-   it, see whether TOTP is even needed.
-2. TOTP on top only if delay proves insufficient in real use.
+1. **Time-delayed self-recovery first — DONE (2026-12-13).** Shipped: 7-day non-cancellable pendings for weakening actions (see Native validation status). Device-validated queue path; due-apply covered by unit tests + proven code paths (live clock-jump denied on production builds).
+2. TOTP on top only if delay proves insufficient in real use — **still conditional.** If built, TOTP is an *acceleration lane* over the delay floor (an AP code applies a pending immediately), never the only path. See §7 for the layered model.
+
+### Creator master key — considered and rejected (2026-12-13)
+
+Proposal: a maintainer-held "ultimate key" (e.g. TOTP-style shared secret) able to remove Device Owner / disable restrictions as a last resort.
+
+**Rejected for the public build:**
+- **Social-engineering attack vector.** Remote identity proof is the weakest link: an impostor claiming to be the user (lost phone, emergency) talks a human maintainer into issuing the key. The maintainer becomes the bypass.
+- **Single point of catastrophic compromise.** One leaked symmetric secret unlocks every install, forever. Asymmetric per-install signed tokens (offline Ed25519 private key, public key embedded, payload = install UUID + action + expiry + one-time nonce) fix extraction/forgery but not impersonation, coercion, key loss/death, or legal compulsion.
+- **Trust contradiction.** A commitment device whose core promise is "your future self can't undo this" cannot quietly embed "and the maintainer can undo it for anyone who asks nicely." Forks also can't hold the key, fragmenting behaviour.
+- **No unique capability.** The delay floor already guarantees eventual access with nobody's permission; the creator key would only add *speed*, at total-trust cost.
+
+If support pain ever demands a break-glass lane, revisit only in this shape: opt-in at setup (default off), per-install signed token, Device-Owner-removal action only, short expiry, app-side permanent-visible log entry when used. Until then: **no master key, and no instant in-app removal** (an instant Remove button was built and reverted the same day — it converts the commitment device back into a suggestion). Removal is deliberate friction: queued delayed removal (planned `REMOVE_APP`), Settings Device Owner removal, ADB, or factory reset.
 
 ---
 
@@ -162,30 +160,16 @@ ethically defensible.
 `TYPE_WINDOW_STATE_CHANGED` and draw a blocking overlay. Weaker (the user can turn the
 service off in Settings) and no uninstall protection, but it removes the ADB barrier and
 would widen the audience enormously. Deliberately cut from v1 to keep the story honest:
-alpha targets technical early adopters who accept the ADB step.
+alpha targets technical early adopters who accept the ADB step. **Status 2026-12-13: deferred past alpha by decision** — build after the DO-only alpha + OEM cycle; if built, label it Reduced mode everywhere (service can be disabled in Settings; no uninstall protection; delayed pendings become unenforceable if the app is removed).
 
 > Note: DPM suspension and the overlay are mutually exclusive by nature — a DPM-suspended
 > app can't launch, so there's no window-state event to intercept. Never run both.
 
-**Usage insights.** `UsageStatsModule` is already built and exposed to JS but nothing
-consumes it. Victory Native charts, per-app streaks, a daily digest notification. This is
-the "reward" half of the app — v1 is all stick, no carrot.
+**Usage insights — DONE (2026-12-13).** Insights tab ranks per-app foreground time (Today/7 days) from `UsageStatsManager` with proportional bars. Charts/streaks/digest remain possible follow-ups, not commitments.
 
-**Focus profiles.** v1 ships a single `ZenSchedule`. Multiple named schedules the user
-swaps between (work hours / weekend / sleep). The native side already handles one schedule
-generically; this is mostly a store + UI change.
+**Focus profiles — DONE (2026-12-13).** Multiple named ZenSchedules with an active-profile model; creating/switching/deleting/editing profiles after the first rides the 7-day delay.
 
-**Launcher icon.** Still the default React Native icon. Fine for alpha, embarrassing for
-beta. Must be fixed before any public sharing beyond a dev audience.
-
-**Dependency cleanup.** `react-navigation` and `@notifee/react-native` are still in
-`package.json` but unused — the tab bar is hand-rolled and notifications are native-side.
-Kept deliberately (both are plausibly re-adopted: notifee for pre-freeze warnings,
-react-navigation if screens get deeper than three tabs). Drop them if that doesn't happen.
-
-**Untested-at-scale risk.** WatermelonDB was planned for usage history but never installed;
-its React Native New Architecture support is unverified. If usage insights get built,
-evaluate alternatives (RxDB, TinyBase, Realm) before committing.
+**Launcher icon — DONE (2026-12-13).** Adaptive minimal-mono shield icon (ink background, paper shield + check), verified on-device.
 
 ---
 
@@ -215,19 +199,19 @@ component name, and the ADB command in every doc. Not worth it. Users never see 
 
 ## 5. Things that bit us (so they don't bite again)
 
-- **Metro `EADDRINUSE :::8081`** — a stale detached Metro from a previous run.
-  `kill $(lsof -i :8081 -t)`.
 - **Emulator stuck at `adb: device offline`** — a killed emulator saved a dirty snapshot.
   `pkill -f "qemu-system.*Pixel_9"`, then cold-boot with `-no-snapshot-load`.
 - **`am start-foreground-service` → "Requires permission not exported from uid"** — the
-  service isn't exported. Fixed by `android/app/src/debug/AndroidManifest.xml`, which
+  service isn't exported. Fixed by `app/src/debug/AndroidManifest.xml`, which
   exports it in **debug builds only**, guarded by `android.permission.DUMP`. This is how all
   native validation was driven without the UI; it is absent from release builds.
 - **Logcat tags are `WellGuardTimer` / `WellGuardBoot`** — not `WG.Timer` / `WG.Boot`.
-- **MMKV v4's delete method is `.remove()`**, not `.delete()`.
-- **`react-native/no-inline-styles` is disabled in `.eslintrc.js`** on purpose — it's
-  fundamentally incompatible with runtime theming via `useColorScheme()`, which needs style
-  objects built per-render from the active palette.
+- **`am` has no `--ed` on Android ≤11, and Float extras are not coerced** — `Bundle.getDoubleExtra` ignores `--ef` floats (measured: 10/60 defaults persisted). Drive dev cycles via UI or seed-and-resume (`ACTION_RESUME` fast-forwards elapsed phases); verify persisted deltas, never trust intent acceptance.
+- **`run-as` can read but not write prefs on production builds** (SELinux denial) — seeding SharedPreferences files from the shell fails; use the UI or in-app stores.
+- **Shell-granted usage appop reverts across reboot** (`cmd appops set --uid …` held within a boot session, gone after reboot) — re-grant in test scripts; the in-app Settings grant persists.
+- **Reboot resume is unlock-gated.** `BOOT_COMPLETED` is held until first unlock (credential-encrypted prefs); delivery can lag ~1 min more on OEM broadcast queues. Check `WellGuardBoot` logs *after* unlock.
+- **Removing Device Owner is OEM capture-the-flag.** `dpm remove-active-admin` refuses non-test admins; Settings Deactivate is frozen for Device Owner; ASUS ZenUI hides any "Remove device owner" entry (verified 2026-12-13; a temporary in-app Remove build was used once on the dev device and reverted unshipped). Document per-OEM removal paths in the consent/onboarding copy.
+- **Gradle/Kotlin daemons balloon idle RSS** (measured 7.6 GB combined uncapped on a 13 GB machine). Heaps are capped in `gradle.properties`; `./gradlew --stop` reclaims when idle — but that stops *all* projects' daemons from that Gradle home, so don't run it while another project's agent is mid-build.
 - **Git identity.** The global `~/.gitconfig` is a work identity; the personal one only
   auto-loads for paths under `~/Personal/`. This repo sits outside that, so early commits
   were authored with the wrong email and needed a history rewrite. **If this repo ever moves
@@ -237,9 +221,8 @@ component name, and the ADB command in every doc. Not worth it. Users never see 
 
 ## 6. Honest assessment
 
-**What's genuinely good here:** enforcement lives entirely in native code, so it survives
-the JS layer being dead — that's the right architectural call and it's what makes the
-"unbypassable" claim true rather than marketing. The dual-timer pattern (`Handler` primary,
+**What's genuinely good here:** enforcement lives entirely in native code, so blocking survives the UI process being dead — that's the right architectural call and it's what makes the
+"unbypassable" claim true rather than marketing. The delay ratchet (tightening instant, loosening 7 days) extends the same logic to the settings themselves: the device resists renegotiation exactly when renegotiation is least trustworthy. The dual-timer pattern (`Handler` primary,
 `AlarmManager.setExactAndAllowWhileIdle` as the Doze-safe fallback, with a 500ms slop window
 to dedupe) is a real solution to a real Android problem, and it was validated, not assumed.
 Zen mode's allowlist inversion — suspending `installedLaunchable − allowlist` rather than a
@@ -248,9 +231,55 @@ cheap to build on top of the cycle engine.
 
 **What's weakest:** the OEM-kill path is unvalidated and it's the failure mode most likely
 to make the app quietly stop working for a real user — silently, which is the worst kind.
-And v1 has no accountability at all, so a determined user just edits their own schedule.
-v1 is a **commitment device for people who want one**, not a system that defeats a motivated
-adversary. The README should never over-promise past that.
+Accountability is now delay-based rather than person-based: a determined user can always wait (or factory-reset), but cannot *impulsively* renegotiate. The README should never over-promise past that — this defeats impulse, not a motivated adversary with a computer and a week.
 
 **If you only do one more thing:** test on a real OnePlus or Xiaomi device. Everything else
 is features; that one is whether the core promise holds.
+
+---
+
+## 7. User journey, principles & critical scenarios
+
+### Product principle
+
+Phones used to be tools picked up with intent — a call, a message, a map. The modern phone is an attention slot machine engineered to interrupt that intent. WellGuard bets the other way: restore the older bargain by making the future, distracted self unable to renegotiate rules the clear-headed self set.
+
+Operating law: **tightening is instant; loosening takes time. Nobody else decides for you.** The user chooses their level of control at setup (their risk, their reward) with informed consent: what Device Owner prevents, every exit that remains, and the per-OEM removal paths. We offer levels; we never take a call on their behalf.
+
+### The journey (Maya)
+
+1. **Setup evening.** Gate + ADB Device Owner + consent screen (exits enumerated, essential apps guaranteed reachable). First guard + first Zen profile save instantly — they can only tighten.
+2. **A craving night.** She taps Stop at 23:40. Dialog: queued, takes effect in 7 days, cannot be cancelled; cycle keeps running, ongoing notification posted. She sleeps angry at an app — the product working. Clock-jump attempt (Settings date/time +8 days) must **not** force-apply (see hardening below).
+3. **A legitimate change.** Weeks later she queues weekend-free guards; 7 days later they apply automatically, notification clears. Predictable, no gatekeeper.
+4. **A bad night (malfunction/reboot).** Reboot at 02:00: resume is unlock-gated, then fast-forwards missed transitions. Worst realistic bug outcome is bounded annoyance with automatic timed recovery, because default launcher/dialer/emergency are never suspendable (interlock below) and DPM suspensions persist safely across reboot.
+5. **The AP relationship ends / AP phone lost.** If she had paired an AP for acceleration, losing that lane costs speed only — the 7-day floor never needed a second person.
+6. **An impostor asks the maintainer for a master unlock.** Rejected by design (§2): there is no such key to issue. Identity proof over chat/email is not authentication.
+
+### Critical scenarios → coverage
+
+| Scenario | Covered by |
+|---|---|
+| Impulse stop/remove/edit in the moment | 7-day non-cancellable pendings + ongoing notification (shipped) |
+| Clock manipulation to force-apply pendings | **Planned hardening:** monotonic elapsed-time accumulation across boots + wall-jump detection (current wall-clock compare is a known hole) |
+| Legitimate schedule change | Automatic application at effectiveAt (exact alarm + boot re-check) |
+| Reboot during freeze/use | DPM state persists; BootReceiver resume at first unlock fast-forwards (validated) |
+| Misconfigured Zen suspends launcher/dialer | **Planned interlock:** default launcher + default dialer + emergency always allowlisted regardless of user config (DPM already refuses Settings/SystemUI/emergency) |
+| App malfunction traps user | Bounded sessions (concrete ends), unlock-gated resume, queued REMOVE_APP (planned), Settings/ADB/factory-reset exits documented at consent |
+| AP unavailable/compromised | TOTP (if built) is acceleration only; delay floor needs no second person |
+| Maintainer impersonation / key compromise | No master key exists (§2) |
+| OEM kills service (OnePlus/Xiaomi/Samsung) | START_STICKY + exact-alarm watchdog; **untested on stock OEM skins — scheduled alpha-cycle testing** |
+| User uninformed about irreversibility | Consent screen with exits + per-OEM removal paths (planned, with hardening block) |
+
+### Hardening backlog (next build block, in order)
+
+1. **Monotonic pendings:** effectiveAt from accumulated elapsed time (survives reboot via boot-segment carry-over in prefs; wall-clock jumps beyond a small skew don't count as progress). Unit tests: jump-forward, jump-back, reboot segments.
+2. **`REMOVE_APP` pending:** request removal → 7 days → service clears Device Owner + opens uninstaller (user confirms in system dialog). Same notification/arming as other pendings.
+3. **Essential-apps interlock:** Zen engage always adds default launcher, default dialer (and keeps own package) to the allowlist; Guards picker warns/blocks guarding them.
+4. **Consent screen:** before Device Owner setup, plain-language tradeoff + every exit (queued removal, Settings per-OEM steps, ADB command, factory reset) + acknowledgement persisted.
+5. **Live due-apply soak:** leave a real pending (e.g. REMOVE_GUARD on a spare profile) to fire naturally after 7 days; verify apply + notification clear on device.
+
+### Testing matrix (alpha and beyond)
+
+- **Devices:** stock/near-stock primary (Pixel, Motorola, Nothing, Zenfone-class); stock OnePlus/Xiaomi/Samsung via alpha contributors (RELEASING.md). Custom ROMs count as stock-class.
+- **Scenarios:** craving path, clock tamper (Settings date jump + reboot), locked reboot resume, Zen overnight real window, OEM kill (screen-off soak ≥2h), update migration (legacy single-schedule JSON → profiles), low-memory kill of UI process (service must persist), AP-loss (when TOTP lane exists).
+- **Rule:** every scenario gets a logcat/prefs/dumpsys evidence line, not a screenshot of a dialog.

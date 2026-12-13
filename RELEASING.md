@@ -172,6 +172,8 @@ Every published build must bump the version in `app/build.gradle.kts` → `defau
 
 Then repeat steps 4–6. The keystore never changes — same key, forever.
 
+> **Signature lineage note:** `v0.1.0-alpha` was published debug-signed (no keystore existed yet). The first properly signed build cannot update debug-signed installs in place — testers must remove Device Owner, uninstall, reinstall, and redo the ADB set-device-owner step. Bump `versionCode` accordingly and call this out in that release's notes.
+
 ---
 
 ## If you lose the keystore

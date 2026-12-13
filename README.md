@@ -4,6 +4,8 @@
 
 Most screen-time apps are a suggestion — you disable them the moment willpower dips. WellGuard blocks apps at the **operating-system level** using Android's `DevicePolicyManager`, so the wall holds even if you try to force-stop or uninstall it. It's a commitment device: you set the rules while you're clear-headed, and your future self can't quietly undo them.
 
+Phones used to be tools you picked up with intent — a call, a message, a map. The modern phone is an attention slot machine engineered to interrupt that intent. WellGuard bets the other way: restore the older bargain by making the future, distracted you unable to renegotiate rules the clear-headed you set. Tightening is instant; loosening takes time; nobody else decides for you.
+
 > ⚠️ **Alpha.** Android-only, sideloaded (not on the Play Store), and requires a one-time ADB setup. Built for people who want *real* enforcement and don't mind a terminal. `WellGuard` is a working title.
 
 **License:** [GPL-3.0](./LICENSE) · **Platform:** Android 10+ (API 29) · **Stack:** Kotlin + Jetpack Compose (Material 3), single-activity
@@ -15,7 +17,7 @@ Most screen-time apps are a suggestion — you disable them the moment willpower
 - **Guards** — per-app **use → freeze** cycles. Give Instagram 10 minutes of use, then 60 minutes frozen, on repeat. During freeze the app is suspended at the OS level and simply won't open. Cycles survive reboots and Doze.
 - **Zen mode** — a scheduled **allowlist window**. Between (say) 23:00 and 09:00, *everything* except a handful of apps you choose — calls, messages, camera — is suspended. The phone drops to "basic mode" so your morning doesn't start on a doomscroll.
 - **Delayed changes** — weakening your own rules (stopping or removing a guard, editing/clearing Zen, ending Zen early, switching profiles) is queued behind a non-cancellable **7-day delay**, with a persistent notification until it applies. Willpower dips pass; the delay outlasts them.
-- **Unbypassable by design** — because enforcement is OS-level via Device Owner, Android greys out the uninstall button and force-stop doesn't stop the blocking. Removing it is deliberately effortful (ADB or factory reset), not a moment-of-weakness tap.
+- **Unbypassable by design** — because enforcement is OS-level via Device Owner, Android greys out the uninstall button and force-stop doesn't stop the blocking. Removing it is deliberately effortful (a queued delayed-removal flow is planned; today: ADB or factory reset), not a moment-of-weakness tap.
 
 Enforcement runs entirely in a native foreground service — it keeps working even if the UI process is dead.
 
@@ -25,11 +27,11 @@ WellGuard runs as an Android **Device Owner** (set once over ADB). That privileg
 
 ## Status & roadmap
 
-**In this alpha:** the cycle engine, Zen mode, the permission gate, and a minimal-mono light/dark UI — native Kotlin/Compose throughout. Developed and hardware-validated on stock/near-stock Android (Pixel, Motorola, Nothing class). Aggressive OEM skins (OnePlus/OxygenOS, Xiaomi/MIUI-HyperOS, Samsung/One UI) are scheduled for alpha-cycle battery-kill testing via contributor devices — see RELEASING.md.
+**In this alpha (`v0.1.0-alpha` published, debug-signed):** Guards cycles, Zen + focus profiles, usage insights, delayed weakening changes, and the permission gate — native Kotlin/Compose throughout. Developed and hardware-validated on stock/near-stock Android (Pixel, Motorola, Nothing class). Aggressive OEM skins (OnePlus/OxygenOS, Xiaomi/MIUI-HyperOS, Samsung/One UI) are scheduled for alpha-cycle battery-kill testing via contributor devices — see RELEASING.md. The user journey, principles, and critical-scenario coverage are documented in ROADMAP §7.
 
 **Planned (v2):**
 - **Accountability (in progress)** — weakening changes already queue behind the non-cancellable 7-day delay above. Offline TOTP approval from a trusted person may follow if real-world use shows the delay alone is insufficient. No backend either way.
-- Usage insights, an AccessibilityService fallback for devices where Device Owner can't be set, and multi-schedule "focus profiles".
+- An AccessibilityService fallback ("Reduced mode") for devices where Device Owner can't be set — deferred past alpha (see ROADMAP §3).
 
 Design notes, rejected alternatives, and the reasoning behind all of the above are in [`ROADMAP.md`](./ROADMAP.md).
 
@@ -58,7 +60,7 @@ Use a fresh device/AVD with none of the above. Skip signing into Google when the
 ### Build & install
 
 ```sh
-# point-free fresh clone: set sdk.dir in local.properties, or export ANDROID_HOME
+# fresh clone: set sdk.dir in local.properties, or export ANDROID_HOME
 ./gradlew :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
@@ -92,12 +94,12 @@ The in-app setup gate surfaces each one with a button:
 
 ```
 app/src/main/java/com/wellguard/
-├── MainActivity.kt            single Compose activity (owns gate/guards/zen ViewModels)
+├── MainActivity.kt            single Compose activity (owns gate/guards/zen/insights ViewModels)
 ├── WellGuardApp.kt            Application + manual DI container
 ├── AppContainer.kt            repository wiring
 ├── policy/                    DevicePolicyRepository (Device Owner + installed-apps query)
 ├── services/                  TimerForegroundService (cycle engine), ZenController,
-│                              CycleStateStore, Zen* stores — enforcement, UI-independent
+│                              CycleStateStore, Zen*/Pending* stores — enforcement, UI-independent
 ├── data/                      AppConfigStore (DataStore), UsageStatsRepository
 └── ui/                        theme/, gate/, guards/, zen/, settings/, AppShell
 ```
@@ -115,7 +117,7 @@ The enforcement classes under `services/`/`receivers/` were ported **verbatim** 
 
 ### Testing the native engine directly (dev-only)
 
-`app/src/debug/AndroidManifest.xml` exports `TimerForegroundService` in **debug builds only** (guarded by `android.permission.DUMP`) so you can drive cycles from `adb` without the UI:
+`app/src/debug/AndroidManifest.xml` exports `TimerForegroundService` in **debug builds only** (guarded by `android.permission.DUMP`) so you can drive cycles from `adb` without the UI: **Warning:** newer Android supports `--ed` (double extras) below, but Android ≤11 `am` has no `--ed` and Float extras are *not* coerced by `Bundle.getDoubleExtra` (the service silently falls back to 10/60 defaults — measured). Prefer driving cycles from the UI on older Android, and always verify persisted state after intent-driven starts.
 
 ```sh
 # start a 1-min use / 1-min freeze cycle for Chrome
