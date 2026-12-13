@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.wellguard.WellGuardApp
 import com.wellguard.data.AppConfig
 import com.wellguard.policy.InstalledApp
+import com.wellguard.services.PendingChange
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +22,8 @@ class GuardsViewModel(application: Application) : AndroidViewModel(application) 
     .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
   val runningPackages: StateFlow<Set<String>> = container.cycleController.runningPackages
+
+  val pending: StateFlow<List<PendingChange>> = container.pending.pending
 
   private val _apps = MutableStateFlow<List<InstalledApp>>(emptyList())
   val apps: StateFlow<List<InstalledApp>> = _apps.asStateFlow()
@@ -54,24 +57,19 @@ class GuardsViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun stopCycle(config: AppConfig, onError: (String) -> Unit) {
+  fun requestStop(config: AppConfig, onError: (String) -> Unit) {
     try {
-      container.cycleController.stopCycle(config.packageName)
+      container.pending.requestStopCycle(config.packageName)
     } catch (e: Exception) {
-      onError("stopCycle failed: ${e.message}")
+      onError("request stop failed: ${e.message}")
     }
   }
 
-  fun remove(config: AppConfig, onError: (String) -> Unit) {
-    if (runningPackages.value.contains(config.packageName)) {
-      stopCycle(config, onError)
-    }
-    viewModelScope.launch {
-      try {
-        container.appConfigs.remove(config.packageName)
-      } catch (e: Exception) {
-        onError("remove failed: ${e.message}")
-      }
+  fun requestRemove(config: AppConfig, onError: (String) -> Unit) {
+    try {
+      container.pending.requestRemoveGuard(config.packageName)
+    } catch (e: Exception) {
+      onError("request remove failed: ${e.message}")
     }
   }
 

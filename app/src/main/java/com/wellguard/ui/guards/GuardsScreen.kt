@@ -34,6 +34,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wellguard.data.AppConfig
 import com.wellguard.policy.InstalledApp
+import com.wellguard.services.PendingChange
+import com.wellguard.services.PendingNotifier
+import com.wellguard.services.PendingRepository
+import com.wellguard.ui.DelayedConfirmDialog
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.wellguard.ui.SectionLabel
 import com.wellguard.ui.WgBody
 import com.wellguard.ui.WgButton
@@ -52,6 +59,9 @@ fun GuardsScreen(viewModel: GuardsViewModel, onError: (String?) -> Unit) {
   val configs by viewModel.configs.collectAsState()
   val running by viewModel.runningPackages.collectAsState()
   var pickerOpen by rememberSaveable { mutableStateOf(false) }
+  val pending by viewModel.pending.collectAsState()
+  var confirmStopFor by remember { mutableStateOf<AppConfig?>(null) }
+  var confirmRemoveFor by remember { mutableStateOf<AppConfig?>(null) }
 
   if (pickerOpen) {
     AddAppScreen(
@@ -74,6 +84,20 @@ fun GuardsScreen(viewModel: GuardsViewModel, onError: (String?) -> Unit) {
     item {
       WgHint("Each guarded app runs a use → freeze cycle. During freeze it's blocked at the OS level and can't be opened.")
     }
+    val guardPending = pending.filter {
+      it.type == PendingChange.Type.STOP_CYCLE || it.type == PendingChange.Type.REMOVE_GUARD
+    }
+    if (guardPending.isNotEmpty()) {
+      item {
+        WgCard {
+          SectionLabel("Queued changes")
+          guardPending.forEach { change ->
+            WgHint("${PendingNotifier.describe(change)} · takes effect ${formatDelayDate(change.effectiveAt)}")
+          }
+          WgHint("Queued changes cannot be cancelled.")
+        }
+      }
+    }
     if (configs.isEmpty()) {
       item {
         WgCard {
@@ -87,8 +111,14 @@ fun GuardsScreen(viewModel: GuardsViewModel, onError: (String?) -> Unit) {
         config = config,
         running = running.contains(config.packageName),
         onStart = { viewModel.startCycle(config) { onError(it) } },
-        onStop = { viewModel.stopCycle(config) { onError(it) } },
-        onRemove = { viewModel.remove(config) { onError(it) } },
+        onStop = { confirmStopFor = config },
+        onRemove = { confirmRemoveFor = config },
+        pendingStop = pending.firstOrNull {
+          it.type == PendingChange.Type.STOP_CYCLE && it.packageName == config.packageName
+        },
+        pendingRemove = pending.firstOrNull {
+          it.type == PendingChange.Type.REMOVE_GUARD && it.packageName == config.packageName
+        },
       )
     }
     item {
@@ -99,12 +129,39 @@ fun GuardsScreen(viewModel: GuardsViewModel, onError: (String?) -> Unit) {
       )
     }
   }
+  confirmStopFor?.let { config ->
+    DelayedConfirmDialog(
+      title = "Delay stopping ${config.appName}?",
+      body = "Stopping is queued for 7 days, until ${formatDelayDate(System.currentTimeMillis() + PendingRepository.DELAY_MS)}. The cycle keeps running until then. This cannot be cancelled.",
+      confirmLabel = "Queue stop",
+      onDismiss = { confirmStopFor = null },
+      onConfirm = {
+        viewModel.requestStop(config) { onError(it) }
+        confirmStopFor = null
+      },
+    )
+  }
+
+  confirmRemoveFor?.let { config ->
+    DelayedConfirmDialog(
+      title = "Delay removing ${config.appName}?",
+      body = "Removal is queued for 7 days, until ${formatDelayDate(System.currentTimeMillis() + PendingRepository.DELAY_MS)}. The guard and any running cycle stay in place until then. This cannot be cancelled.",
+      confirmLabel = "Queue removal",
+      onDismiss = { confirmRemoveFor = null },
+      onConfirm = {
+        viewModel.requestRemove(config) { onError(it) }
+        confirmRemoveFor = null
+      },
+    )
+  }
 }
 
 @Composable
 private fun ConfigRow(
   config: AppConfig,
   running: Boolean,
+  pendingStop: PendingChange?,
+  pendingRemove: PendingChange?,
   onStart: () -> Unit,
   onStop: () -> Unit,
   onRemove: () -> Unit,
@@ -122,6 +179,12 @@ private fun ConfigRow(
       WgPill(label = if (running) "running" else "stopped", on = running)
     }
     WgHint("use ${formatMinutes(config.useWindowMinutes)}m · freeze ${formatMinutes(config.freezeWindowMinutes)}m")
+    if (pendingStop != null) {
+      WgHint("Stop queued · takes effect ${formatDelayDate(pendingStop.effectiveAt)}")
+    }
+    if (pendingRemove != null) {
+      WgHint("Removal queued · takes effect ${formatDelayDate(pendingRemove.effectiveAt)}")
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(WgSpace.sm)) {
       if (running) {
         WgButton(
@@ -310,3 +373,6 @@ private fun MinutesField(value: String, onValueChange: (String) -> Unit, placeho
 
 private fun formatMinutes(value: Double): String =
   if (value == value.toInt().toDouble()) value.toInt().toString() else value.toString()
+
+private fun formatDelayDate(epochMs: Long): String =
+  SimpleDateFormat("d MMM", Locale.US).format(Date(epochMs))

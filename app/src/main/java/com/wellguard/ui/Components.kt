@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -174,4 +176,29 @@ fun WgPill(label: String, on: Boolean, modifier: Modifier = Modifier) {
       color = if (on) palette.onFill else palette.textMuted,
     )
   }
+}
+
+@Composable
+fun DelayedConfirmDialog(
+  title: String,
+  body: String,
+  confirmLabel: String,
+  onDismiss: () -> Unit,
+  onConfirm: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(title) },
+    text = { Text(body) },
+    confirmButton = {
+      TextButton(onClick = onConfirm) {
+        Text(confirmLabel)
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) {
+        Text("Cancel")
+      }
+    },
+  )
 }
