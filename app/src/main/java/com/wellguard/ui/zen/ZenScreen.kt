@@ -41,6 +41,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wellguard.services.ZenSchedule
+import com.wellguard.services.PendingChange
+import com.wellguard.services.PendingNotifier
+import com.wellguard.services.PendingRepository
+import com.wellguard.ui.DelayedConfirmDialog
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.wellguard.ui.SectionLabel
 import com.wellguard.ui.WgBody
 import com.wellguard.ui.WgButton
@@ -63,6 +70,7 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
   val palette = LocalWgPalette.current
   val saved by viewModel.schedule.collectAsState()
   val zenActive by viewModel.isActive.collectAsState()
+  val pending by viewModel.pending.collectAsState()
   val apps by viewModel.apps.collectAsState()
   val loadingApps by viewModel.loadingApps.collectAsState()
 
@@ -75,6 +83,10 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
   var hydrated by remember { mutableStateOf(false) }
   var showStartPicker by remember { mutableStateOf(false) }
   var showEndPicker by remember { mutableStateOf(false) }
+  var confirmSave by remember { mutableStateOf(false) }
+  var confirmClear by remember { mutableStateOf(false) }
+  var confirmEnd by remember { mutableStateOf(false) }
+  var queuedSchedule by remember { mutableStateOf<ZenSchedule?>(null) }
 
   LaunchedEffect(saved) {
     val schedule = saved
@@ -127,6 +139,22 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
     }
     item {
       WgHint("During the window only the apps you allow stay usable — everything else is suspended. Keeps the phone \"basic\" so mornings don't start on a scroll.")
+    }
+    val zenPending = pending.filter {
+      it.type == PendingChange.Type.SAVE_ZEN ||
+        it.type == PendingChange.Type.CLEAR_ZEN ||
+        it.type == PendingChange.Type.END_ZEN_NOW
+    }
+    if (zenPending.isNotEmpty()) {
+      item {
+        WgCard {
+          SectionLabel("Queued changes")
+          zenPending.forEach { change ->
+            WgHint("${PendingNotifier.describe(change)} · takes effect ${formatDelayDate(change.effectiveAt)}")
+          }
+          WgHint("Queued changes cannot be cancelled.")
+        }
+      }
     }
     item {
       WgCard {
@@ -292,8 +320,14 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
         label = "Save schedule",
         onClick = {
           onError(null)
-          buildSchedule()?.let { schedule ->
-            viewModel.saveSchedule(schedule) { onError(it) }
+          val built = buildSchedule()
+          if (built != null) {
+            if (saved == null) {
+              viewModel.saveSchedule(built) { onError(it) }
+            } else {
+              queuedSchedule = built
+              confirmSave = true
+            }
           }
         },
         modifier = Modifier.fillMaxWidth(),
@@ -305,9 +339,7 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
           label = "Test: start 1 min",
           onClick = {
             onError(null)
-            buildSchedule()?.let { schedule ->
-              viewModel.testStart(schedule) { onError(it) }
-            }
+            viewModel.testStart { onError(it) }
           },
           modifier = Modifier.weight(1f),
           variant = WgButtonVariant.Ghost,
@@ -316,7 +348,7 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
           label = "End now",
           onClick = {
             onError(null)
-            viewModel.endZenNow { onError(it) }
+            confirmEnd = true
           },
           modifier = Modifier.weight(1f),
           variant = WgButtonVariant.Ghost,
@@ -328,16 +360,58 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
         label = "Clear schedule",
         onClick = {
           onError(null)
-          viewModel.clearSchedule { onError(it) }
-          allowed = emptySet()
-          days = emptySet()
-          isActive = false
-          allowBrowser = false
+          if (saved != null) {
+            confirmClear = true
+          }
         },
         modifier = Modifier.fillMaxWidth(),
         variant = WgButtonVariant.Danger,
       )
     }
+  }
+
+  if (confirmSave) {
+    DelayedConfirmDialog(
+      title = "Queue Zen change?",
+      body = "Changes to an existing schedule take effect after 7 days, on ${formatDelayDate(System.currentTimeMillis() + PendingRepository.DELAY_MS)}. The current schedule stays in force until then. This cannot be cancelled.",
+      confirmLabel = "Queue change",
+      onDismiss = { confirmSave = false },
+      onConfirm = {
+        queuedSchedule?.let { schedule -> viewModel.saveSchedule(schedule) { onError(it) } }
+        queuedSchedule = null
+        confirmSave = false
+      },
+    )
+  }
+
+  if (confirmClear) {
+    DelayedConfirmDialog(
+      title = "Queue clearing Zen?",
+      body = "Clearing the schedule is queued for 7 days, until ${formatDelayDate(System.currentTimeMillis() + PendingRepository.DELAY_MS)}. Zen stays armed until then. This cannot be cancelled.",
+      confirmLabel = "Queue clear",
+      onDismiss = { confirmClear = false },
+      onConfirm = {
+        viewModel.clearSchedule { onError(it) }
+        allowed = emptySet()
+        days = emptySet()
+        isActive = false
+        allowBrowser = false
+        confirmClear = false
+      },
+    )
+  }
+
+  if (confirmEnd) {
+    DelayedConfirmDialog(
+      title = "Queue ending Zen?",
+      body = "Ending the current Zen session is queued for 7 days, until ${formatDelayDate(System.currentTimeMillis() + PendingRepository.DELAY_MS)}. This session will end on its own long before then; the queued end applies to whatever session is active when it takes effect.",
+      confirmLabel = "Queue end",
+      onDismiss = { confirmEnd = false },
+      onConfirm = {
+        viewModel.endZenNow { onError(it) }
+        confirmEnd = false
+      },
+    )
   }
 
   if (showStartPicker) {
@@ -394,3 +468,6 @@ private fun ZenTimePickerDialog(
     text = { TimePicker(state = state) },
   )
 }
+
+private fun formatDelayDate(epochMs: Long): String =
+  SimpleDateFormat("d MMM", Locale.US).format(Date(epochMs))

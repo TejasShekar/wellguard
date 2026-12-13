@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.wellguard.WellGuardApp
 import com.wellguard.policy.InstalledApp
 import com.wellguard.services.ZenSchedule
+import com.wellguard.services.PendingChange
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +18,7 @@ class ZenViewModel(application: Application) : AndroidViewModel(application) {
 
   val schedule: StateFlow<ZenSchedule?> = container.zen.schedule
   val isActive: StateFlow<Boolean> = container.zen.isActive
+  val pending: StateFlow<List<PendingChange>> = container.pending.pending
 
   private val _apps = MutableStateFlow<List<InstalledApp>>(emptyList())
   val apps: StateFlow<List<InstalledApp>> = _apps.asStateFlow()
@@ -40,7 +42,11 @@ class ZenViewModel(application: Application) : AndroidViewModel(application) {
 
   fun saveSchedule(schedule: ZenSchedule, onError: (String) -> Unit) {
     try {
-      container.zen.setSchedule(schedule)
+      if (this.schedule.value == null) {
+        container.zen.setSchedule(schedule)
+      } else {
+        container.pending.requestSaveZen(schedule)
+      }
     } catch (e: Exception) {
       onError("save Zen schedule failed: ${e.message}")
     }
@@ -48,15 +54,20 @@ class ZenViewModel(application: Application) : AndroidViewModel(application) {
 
   fun clearSchedule(onError: (String) -> Unit) {
     try {
-      container.zen.clearSchedule()
+      if (this.schedule.value != null) {
+        container.pending.requestClearZen()
+      }
     } catch (e: Exception) {
       onError("clear Zen schedule failed: ${e.message}")
     }
   }
 
-  fun testStart(schedule: ZenSchedule, onError: (String) -> Unit) {
+  fun testStart(onError: (String) -> Unit) {
+    if (schedule.value == null) {
+      onError("Save a Zen schedule first")
+      return
+    }
     try {
-      container.zen.setSchedule(schedule)
       container.zen.startZenNow(1.0)
     } catch (e: Exception) {
       onError("start Zen now failed: ${e.message}")
@@ -65,7 +76,7 @@ class ZenViewModel(application: Application) : AndroidViewModel(application) {
 
   fun endZenNow(onError: (String) -> Unit) {
     try {
-      container.zen.endZenNow()
+      container.pending.requestEndZenNow()
     } catch (e: Exception) {
       onError("end Zen now failed: ${e.message}")
     }
