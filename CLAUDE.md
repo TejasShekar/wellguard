@@ -13,20 +13,14 @@ alternatives, and the v2 plan live in [`ROADMAP.md`](./ROADMAP.md).
 
 - `services/` — enforcement. Runs with the UI dead; never route enforcement
   decisions through the UI layer.
-- `services/CycleStateStore.kt`, `ZenSchedule.kt` (incl. `ZenTime`),
-  `ZenState.kt` — persisted contracts: SharedPreferences files
-  `wellguard.cycle` / `wellguard.zen` / `wellguard.zen.state` and their JSON
-  shapes are read by the service and BootReceiver. Additive changes only
-  unless a task explicitly redefines the format.
+- `services/CycleStateStore.kt`, `ZenSchedule.kt` (incl. `ZenTime`), `ZenState.kt` — persisted contracts: SharedPreferences files `wellguard.cycle` / `wellguard.zen` / `wellguard.zen.state` and their JSON shapes are read by the service and BootReceiver. Additive changes only unless a task explicitly redefines the format. `ZenSchedule` carries `id`/`name` (defaults keep legacy JSON parsing); the store keeps per-profile entries `schedule:<id>` + `activeId` in `wellguard.zen`, reads the legacy single `schedule` key as the "default" profile fallback, and `load()` returns the ACTIVE profile. Deleting the active profile clears activeId (no fallback).
 - `policy/DevicePolicyRepository.kt` — Device Owner checks, suspend calls,
   installed-apps query.
 - `data/AppConfigStore.kt` — DataStore (`wellguard-config`) config store;
   the service never reads it (windows arrive via intent extras).
-- `data/UsageStatsRepository.kt`, `services/CycleController.kt`,
-  `services/ZenRepository.kt` — thin bridges from UI to service; the two
-  Zen/Cycle ones expose StateFlows fed by store change listeners.
-- `ui/` — Compose: `theme/` (minimal-mono palette ported from RN), `gate/`,
-  `guards/`, `zen/`, `settings/`, shared components, `AppShell`.
+- `data/UsageStatsRepository.kt`, `services/CycleController.kt`, `services/ZenRepository.kt` — thin bridges from UI to service; the two Zen/Cycle ones expose StateFlows fed by store change listeners. `ZenRepository` also exposes `profiles` (all ZenSchedules); `setSchedule` saves + activates, `saveProfile` saves without activating.
+- `services/PendingChangeStore.kt` / `PendingRepository.kt` / `PendingNotifier.kt` — delayed recovery: weakening actions queue as `PendingChange`s in `wellguard.pending` (re-request replaces same type+package), apply in the service at `effectiveAt` (exact alarm; also checked on boot-resume, and BootReceiver wakes the service when only pendings exist). `PendingRepository.DELAY_MS` (7 days) is the single delay source. Types: STOP_CYCLE, REMOVE_GUARD, SAVE_ZEN, CLEAR_ZEN, END_ZEN_NOW, CREATE_PROFILE, SWITCH_PROFILE, DELETE_PROFILE.
+- `ui/` — Compose: `theme/` (minimal-mono palette ported from RN), `gate/`, `guards/`, `zen/` (incl. focus profiles), `insights/`, `settings/`, shared components (incl. `DelayedConfirmDialog`), `AppShell`.
 - `MainActivity` owns the three ViewModels (created via `ViewModelProvider`)
   and refreshes the permission gate on `onResume`.
 
@@ -44,6 +38,7 @@ alternatives, and the v2 plan live in [`ROADMAP.md`](./ROADMAP.md).
 - `minSdk 29` (Android 10), `targetSdk 36`, `compileSdk 37.1`.
 - DPM-suspended apps cannot launch, so the (future) AccessibilityService
   fallback and DPM enforcement are mutually exclusive — never run both.
+- Weakening changes are delayed 7 days via pendings: stop/remove guard, edit/clear Zen, end Zen early, create/switch/delete profiles. The first-ever guard/profile is instant (it can only tighten). Starting cycles and Zen test-starts stay instant.
 
 ## Build / test
 

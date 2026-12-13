@@ -14,6 +14,7 @@ Most screen-time apps are a suggestion — you disable them the moment willpower
 
 - **Guards** — per-app **use → freeze** cycles. Give Instagram 10 minutes of use, then 60 minutes frozen, on repeat. During freeze the app is suspended at the OS level and simply won't open. Cycles survive reboots and Doze.
 - **Zen mode** — a scheduled **allowlist window**. Between (say) 23:00 and 09:00, *everything* except a handful of apps you choose — calls, messages, camera — is suspended. The phone drops to "basic mode" so your morning doesn't start on a doomscroll.
+- **Delayed changes** — weakening your own rules (stopping or removing a guard, editing/clearing Zen, ending Zen early, switching profiles) is queued behind a non-cancellable **7-day delay**, with a persistent notification until it applies. Willpower dips pass; the delay outlasts them.
 - **Unbypassable by design** — because enforcement is OS-level via Device Owner, Android greys out the uninstall button and force-stop doesn't stop the blocking. Removing it is deliberately effortful (ADB or factory reset), not a moment-of-weakness tap.
 
 Enforcement runs entirely in a native foreground service — it keeps working even if the UI process is dead.
@@ -27,7 +28,7 @@ WellGuard runs as an Android **Device Owner** (set once over ADB). That privileg
 **In this alpha:** the cycle engine, Zen mode, the permission gate, and a minimal-mono light/dark UI — native Kotlin/Compose throughout. Developed and hardware-validated on stock/near-stock Android (Pixel, Motorola, Nothing class). Aggressive OEM skins (OnePlus/OxygenOS, Xiaomi/MIUI-HyperOS, Samsung/One UI) are scheduled for alpha-cycle battery-kill testing via contributor devices — see RELEASING.md.
 
 **Planned (v2):**
-- **Accountability** — schedule changes and emergency unblocks put behind either a long non-cancellable cooling-off delay or approval from a trusted person via offline TOTP. No backend either way.
+- **Accountability (in progress)** — weakening changes already queue behind the non-cancellable 7-day delay above. Offline TOTP approval from a trusted person may follow if real-world use shows the delay alone is insufficient. No backend either way.
 - Usage insights, an AccessibilityService fallback for devices where Device Owner can't be set, and multi-schedule "focus profiles".
 
 Design notes, rejected alternatives, and the reasoning behind all of the above are in [`ROADMAP.md`](./ROADMAP.md).

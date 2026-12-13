@@ -25,17 +25,22 @@ is no enforcement hole while locked), and shell-granted usage-stats appops
 do not persist across reboot (test-harness artifact; the in-app Settings
 grant persists).
 
+Shipped since the port: **time-delayed self-recovery** (7-day non-cancellable
+pendings for weakening actions — stop/remove guard, Zen edit/clear/end,
+profile create/switch/delete; applied by the service via exact alarm/boot
+re-check; ongoing notification), **focus profiles** (multiple named Zen
+schedules, active-profile model), and **usage insights** (per-app foreground
+time ranking). Device validation of the delay queue path is complete
+(request → persist at exactly +7d → notify → cycle unaffected); the apply
+at due time reuses the hardware-proven stop/zen paths — a +8-day device
+clock jump to force due application was denied on the production build
+(`date: Operation not permitted`), so due-apply is covered by unit tests +
+code-path reuse rather than a live clock-jump capture.
+
 Target devices going forward: **stock/near-stock Android** (Pixel, Motorola,
 Nothing class). Aggressive-OEM-skin battery-kill testing (OnePlus/Xiaomi/
 Samsung on stock ROMs) is scheduled into the **alpha release cycle** via
 contributor devices (see RELEASING.md "Alpha OEM battery-kill testing").
-
-Companion docs: [`CLAUDE.md`](./CLAUDE.md) (architecture + data models),
-[`RELEASING.md`](./RELEASING.md) (how to ship), [`README.md`](./README.md) (public pitch).
-
-**Last updated:** 2026-08-02 · **State:** v1 alpha feature-complete, release not yet cut.
-
----
 
 ## 1. Where things stand
 
