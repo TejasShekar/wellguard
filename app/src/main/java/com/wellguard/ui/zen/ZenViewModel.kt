@@ -19,6 +19,7 @@ class ZenViewModel(application: Application) : AndroidViewModel(application) {
   val schedule: StateFlow<ZenSchedule?> = container.zen.schedule
   val isActive: StateFlow<Boolean> = container.zen.isActive
   val pending: StateFlow<List<PendingChange>> = container.pending.pending
+  val profiles: StateFlow<List<ZenSchedule>> = container.zen.profiles
 
   private val _apps = MutableStateFlow<List<InstalledApp>>(emptyList())
   val apps: StateFlow<List<InstalledApp>> = _apps.asStateFlow()
@@ -79,6 +80,35 @@ class ZenViewModel(application: Application) : AndroidViewModel(application) {
       container.pending.requestEndZenNow()
     } catch (e: Exception) {
       onError("end Zen now failed: ${e.message}")
+    }
+  }
+
+  fun createProfile(schedule: ZenSchedule, onError: (String) -> Unit) {
+    try {
+      if (profiles.value.isEmpty()) {
+        container.zen.setSchedule(schedule)
+      } else {
+        container.pending.requestCreateProfile(schedule)
+        container.pending.requestSwitchProfile(schedule.id)
+      }
+    } catch (e: Exception) {
+      onError("queue Zen profile failed: ${e.message}")
+    }
+  }
+
+  fun switchProfile(profileId: String, onError: (String) -> Unit) {
+    try {
+      container.pending.requestSwitchProfile(profileId)
+    } catch (e: Exception) {
+      onError("queue profile switch failed: ${e.message}")
+    }
+  }
+
+  fun deleteProfile(profileId: String, onError: (String) -> Unit) {
+    try {
+      container.pending.requestDeleteProfile(profileId)
+    } catch (e: Exception) {
+      onError("queue profile delete failed: ${e.message}")
     }
   }
 }
