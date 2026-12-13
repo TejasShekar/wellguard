@@ -50,6 +50,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell dpm set-device-owner com.wellguard/.receivers.DeviceAdminReceiver
 ```
 
+Memory note (13GB dev machine): daemon heaps are capped in `gradle.properties`
+(Gradle 1536m + Kotlin daemon 1024m, workers.max=2). Run `./gradlew --stop`
+when idle to reclaim daemon memory entirely.
+
 `local.properties` (git-ignored) holds `sdk.dir`; release signing reads
 `keystore.properties` at the repo root and falls back to debug signing when
 absent (see RELEASING.md).
