@@ -28,14 +28,16 @@ import com.wellguard.ui.guards.GuardsScreen
 import com.wellguard.ui.guards.GuardsViewModel
 import com.wellguard.ui.zen.ZenScreen
 import com.wellguard.ui.zen.ZenViewModel
+import com.wellguard.ui.insights.InsightsScreen
+import com.wellguard.ui.insights.InsightsViewModel
 import com.wellguard.ui.settings.SettingsScreen
 import com.wellguard.ui.theme.LocalWgPalette
 import com.wellguard.ui.theme.WgSpace
 
-private enum class Tab { Guards, Zen, Settings }
+private enum class Tab { Guards, Zen, Insights, Settings }
 
 @Composable
-fun AppShell(gateViewModel: GateViewModel, guardsViewModel: GuardsViewModel, zenViewModel: ZenViewModel) {
+fun AppShell(gateViewModel: GateViewModel, guardsViewModel: GuardsViewModel, zenViewModel: ZenViewModel, insightsViewModel: InsightsViewModel) {
   val palette = LocalWgPalette.current
   val gate by gateViewModel.gate.collectAsState()
   var error by rememberSaveable { mutableStateOf<String?>(null) }
@@ -58,6 +60,10 @@ fun AppShell(gateViewModel: GateViewModel, guardsViewModel: GuardsViewModel, zen
         else -> when (tab) {
           Tab.Guards -> GuardsScreen(viewModel = guardsViewModel, onError = { error = it })
           Tab.Zen -> ZenScreen(viewModel = zenViewModel, onError = { error = it })
+          Tab.Insights -> InsightsScreen(
+            viewModel = insightsViewModel,
+            onOpenUsageSettings = { gateViewModel.openUsageSettings() },
+          )
           Tab.Settings -> SettingsScreen(
             onRefresh = { gateViewModel.refresh() },
             onOpenDontKillMyApp = { gateViewModel.openDontKillMyApp() },
