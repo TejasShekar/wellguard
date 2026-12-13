@@ -1,0 +1,70 @@
+# WellGuard — agent/project notes (native Android)
+
+WellGuard is a friction-based digital-wellbeing app for Android. Per-app
+use→freeze cycles and a scheduled allowlist "Zen" window are enforced at the
+OS level via Device Policy Manager under Device Owner. GPL-3.0, sideloaded,
+alpha. This repo is the native Kotlin/Jetpack Compose implementation; it was
+ported (2026-12-12) from a React Native prototype whose enforcement code —
+`TimerForegroundService`, `ZenController`, the stores, `BootReceiver`,
+`DeviceAdminReceiver` — moved over **verbatim**. Design rationale, rejected
+alternatives, and the v2 plan live in [`ROADMAP.md`](./ROADMAP.md).
+
+## Where things live
+
+- `services/` — enforcement. Runs with the UI dead; never route enforcement
+  decisions through the UI layer.
+- `services/CycleStateStore.kt`, `ZenSchedule.kt` (incl. `ZenTime`),
+  `ZenState.kt` — persisted contracts: SharedPreferences files
+  `wellguard.cycle` / `wellguard.zen` / `wellguard.zen.state` and their JSON
+  shapes are read by the service and BootReceiver. Additive changes only
+  unless a task explicitly redefines the format.
+- `policy/DevicePolicyRepository.kt` — Device Owner checks, suspend calls,
+  installed-apps query.
+- `data/AppConfigStore.kt` — DataStore (`wellguard-config`) config store;
+  the service never reads it (windows arrive via intent extras).
+- `data/UsageStatsRepository.kt`, `services/CycleController.kt`,
+  `services/ZenRepository.kt` — thin bridges from UI to service; the two
+  Zen/Cycle ones expose StateFlows fed by store change listeners.
+- `ui/` — Compose: `theme/` (minimal-mono palette ported from RN), `gate/`,
+  `guards/`, `zen/`, `settings/`, shared components, `AppShell`.
+- `MainActivity` owns the three ViewModels (created via `ViewModelProvider`)
+  and refreshes the permission gate on `onResume`.
+
+## Hard rules
+
+- `applicationId "com.wellguard"` and the component
+  `com.wellguard/.receivers.DeviceAdminReceiver` **never change** — Device
+  Owner is bound to them (see ROADMAP §4). The display name may change;
+  the package id may not.
+- AGP 9 has built-in Kotlin support: do **not** apply the
+  `org.jetbrains.kotlin.android` plugin (AGP rejects it). The Compose
+  compiler plugin (`org.jetbrains.kotlin.plugin.compose`) is required.
+- Package versions are pinned in `gradle/libs.versions.toml` — change them
+  deliberately, in the catalog only.
+- `minSdk 29` (Android 10), `targetSdk 36`, `compileSdk 37.1`.
+- DPM-suspended apps cannot launch, so the (future) AccessibilityService
+  fallback and DPM enforcement are mutually exclusive — never run both.
+
+## Build / test
+
+```sh
+export JAVA_HOME=$HOME/.local/opt/jdk21   # or any JDK 17+
+./gradlew :app:assembleDebug              # debug APK (bundles nothing extra)
+./gradlew :app:testDebugUnitTest          # ZenTime math + JSON round-trips
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell dpm set-device-owner com.wellguard/.receivers.DeviceAdminReceiver
+```
+
+`local.properties` (git-ignored) holds `sdk.dir`; release signing reads
+`keystore.properties` at the repo root and falls back to debug signing when
+absent (see RELEASING.md).
+
+## Validation protocol (before claiming a feature works)
+
+1. Unit tests green (`testDebugUnitTest`).
+2. On a fresh device/AVD with no Google account, work profile, or guest user:
+   Device Owner command succeeds, gate passes.
+3. 1-min use / 1-min freeze cycle on an app; check logcat tag `WellGuardTimer`;
+   reboot mid-cycle and confirm it resumes.
+4. 1-minute Zen test window ("Test: start 1 min"): non-allowlisted apps
+   suspend and restore on exit; mid-FREEZE apps stay frozen after Zen ends.
