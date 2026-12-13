@@ -6,6 +6,7 @@ import com.wellguard.data.UsageStatsRepository
 import com.wellguard.policy.DevicePolicyRepository
 import com.wellguard.services.CycleController
 import com.wellguard.services.ZenRepository
+import com.wellguard.services.PendingRepository
 
 class AppContainer(context: Context) {
 
@@ -14,6 +15,7 @@ class AppContainer(context: Context) {
   val devicePolicy = DevicePolicyRepository(appContext)
   val cycleController = CycleController(appContext)
   val zen = ZenRepository(appContext)
+  val pending = PendingRepository(appContext)
   val usageStats = UsageStatsRepository(appContext)
   val appConfigs = AppConfigStore(appContext)
 }

@@ -16,6 +16,11 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.wellguard.R
 import com.wellguard.receivers.DeviceAdminReceiver
+import com.wellguard.WellGuardApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -43,6 +48,8 @@ class TimerForegroundService : Service() {
   private lateinit var adminComponent: ComponentName
   private lateinit var zenController: ZenController
   private lateinit var zenScheduleStore: ZenScheduleStore
+  private lateinit var pendingStore: PendingChangeStore
+  private val pendingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
   override fun onCreate() {
     super.onCreate()
@@ -52,6 +59,7 @@ class TimerForegroundService : Service() {
     adminComponent = ComponentName(this, DeviceAdminReceiver::class.java)
     zenController = ZenController(this)
     zenScheduleStore = ZenScheduleStore(this)
+    pendingStore = PendingChangeStore(this)
     ensureChannel()
   }
 
@@ -76,6 +84,7 @@ class TimerForegroundService : Service() {
       ACTION_RESUME -> {
         resumeAllFromStore()
         zenArm()
+        pendingOnResume()
       }
       ACTION_ZEN_ARM -> zenArm()
       ACTION_ZEN_START -> zenStart()
@@ -85,6 +94,8 @@ class TimerForegroundService : Service() {
           intent?.getDoubleExtra(EXTRA_DURATION_MINUTES, DEFAULT_ZEN_NOW_MIN)
             ?: DEFAULT_ZEN_NOW_MIN
         )
+      ACTION_PENDING_APPLY -> applyDuePending()
+      ACTION_PENDING_ARM -> armPendingAlarm()
     }
 
     refreshNotification()
@@ -282,6 +293,92 @@ class TimerForegroundService : Service() {
     )
   }
 
+  private fun pendingOnResume() {
+    if (pendingStore.due(System.currentTimeMillis()).isNotEmpty()) {
+      applyDuePending()
+    } else {
+      armPendingAlarm()
+    }
+  }
+
+  private fun armPendingAlarm() {
+    val next = pendingStore.nextEffectiveAt()
+    val pi = pendingIntent()
+    if (next == null) {
+      alarmManager.cancel(pi)
+      Log.i(TAG, "pending: no queued changes")
+      return
+    }
+    scheduleExactAlarm(next, pi)
+    Log.i(TAG, "pending: armed for $next (${pendingStore.all().size} queued)")
+  }
+
+  private fun pendingIntent(): PendingIntent {
+    val intent = Intent(this, TimerForegroundService::class.java).apply {
+      action = ACTION_PENDING_APPLY
+      putExtra(EXTRA_ACTION, ACTION_PENDING_APPLY)
+    }
+    return PendingIntent.getService(
+      this,
+      PENDING_REQ,
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+  }
+
+  private fun applyDuePending() {
+    val due = pendingStore.due(System.currentTimeMillis())
+    if (due.isEmpty()) {
+      armPendingAlarm()
+      return
+    }
+    due.forEach { change ->
+      runCatching { applyPending(change) }
+        .onFailure { Log.e(TAG, "pending apply failed ${change.type}: ${it.message}") }
+      pendingStore.remove(change.id)
+      Log.i(TAG, "pending applied ${change.type} pkg=${change.packageName}")
+    }
+    val remaining = pendingStore.all()
+    if (remaining.isEmpty()) {
+      PendingNotifier.cancel(this)
+      alarmManager.cancel(pendingIntent())
+    } else {
+      PendingNotifier.show(this, remaining)
+      armPendingAlarm()
+    }
+    refreshNotification()
+  }
+
+  private fun applyPending(change: PendingChange) {
+    when (change.type) {
+      PendingChange.Type.STOP_CYCLE ->
+        change.packageName?.let { stopCycle(it) }
+      PendingChange.Type.REMOVE_GUARD -> {
+        val pkg = change.packageName
+        if (pkg != null) {
+          stopCycle(pkg)
+          pendingScope.launch {
+            runCatching {
+              (applicationContext as WellGuardApp).container.appConfigs.remove(pkg)
+            }.onFailure { Log.e(TAG, "pending remove guard failed: ${it.message}") }
+          }
+        }
+      }
+      PendingChange.Type.SAVE_ZEN -> {
+        val payload = change.payload
+        if (payload != null) {
+          zenScheduleStore.save(ZenSchedule.fromJson(payload))
+          zenArm()
+        }
+      }
+      PendingChange.Type.CLEAR_ZEN -> {
+        zenScheduleStore.clear()
+        zenArm()
+      }
+      PendingChange.Type.END_ZEN_NOW -> zenEnd()
+    }
+  }
+
   // ----- Side effects -----
 
   private fun applyPhase(state: CycleState) {
@@ -448,6 +545,7 @@ class TimerForegroundService : Service() {
     private const val DEFAULT_ZEN_NOW_MIN = 1.0
     private const val ZEN_START_REQ = 7001
     private const val ZEN_END_REQ = 7002
+    private const val PENDING_REQ = 7003
 
     const val EXTRA_ACTION = "action"
     const val EXTRA_PACKAGE_NAME = "packageName"
@@ -463,5 +561,7 @@ class TimerForegroundService : Service() {
     const val ACTION_ZEN_START = "zen_start"
     const val ACTION_ZEN_END = "zen_end"
     const val ACTION_ZEN_START_NOW = "zen_start_now"
+    const val ACTION_PENDING_APPLY = "pending_apply"
+    const val ACTION_PENDING_ARM = "pending_arm"
   }
 }

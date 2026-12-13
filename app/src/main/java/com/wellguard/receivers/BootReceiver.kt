@@ -6,6 +6,7 @@ import android.content.Intent
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.wellguard.services.CycleStateStore
+import com.wellguard.services.PendingChangeStore
 import com.wellguard.services.TimerForegroundService
 import com.wellguard.services.ZenScheduleStore
 
@@ -22,8 +23,9 @@ class BootReceiver : BroadcastReceiver() {
     val activeCycles = CycleStateStore(context).allActive()
     val zenSchedule = ZenScheduleStore(context).load()
     val hasZen = zenSchedule != null && zenSchedule.isActive
-    Log.i(TAG, "BOOT_COMPLETED — active cycles: ${activeCycles.size}, zen: $hasZen")
-    if (activeCycles.isEmpty() && !hasZen) return
+    val hasPending = PendingChangeStore(context).all().isNotEmpty()
+    Log.i(TAG, "BOOT_COMPLETED — active cycles: ${activeCycles.size}, zen: $hasZen, pending: $hasPending")
+    if (activeCycles.isEmpty() && !hasZen && !hasPending) return
 
     // ACTION_RESUME replays cycles AND re-arms Zen (engaging immediately if the
     // current time is inside a Zen window).
