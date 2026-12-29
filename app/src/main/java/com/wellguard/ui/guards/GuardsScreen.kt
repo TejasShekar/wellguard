@@ -264,7 +264,7 @@ private fun AddAppScreen(
     resetAndClose()
   }
 
-  val pickable = apps.filter { it.packageName !in existingPackages }
+  val pickable = apps.filter { it.packageName !in existingPackages && !it.alwaysOpen }
 
   Column(
     modifier = Modifier
@@ -293,6 +293,12 @@ private fun AddAppScreen(
         loading -> BoxHint("loading apps…")
         pickable.isEmpty() -> BoxHint("All launchable apps are already guarded.")
         else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+          item {
+            WgHint(
+              "Phone, Settings and your home screen are not in this list, because they must always work.",
+              modifier = Modifier.padding(WgSpace.lg),
+            )
+          }
           items(pickable, key = { it.packageName }) { app ->
             Column {
               Row(
