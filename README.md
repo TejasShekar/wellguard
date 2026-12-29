@@ -16,6 +16,7 @@ Phones used to be tools you picked up with intent — a call, a message, a map. 
 
 - **Guards** — per-app **use → freeze** cycles. Give Instagram 10 minutes of use, then 60 minutes frozen, on repeat. During freeze the app is suspended at the OS level and simply won't open. Cycles survive reboots and Doze.
 - **Zen mode** — a scheduled **allowlist window**. Between (say) 23:00 and 09:00, *everything* except a handful of apps you choose — calls, messages, camera — is suspended. The phone drops to "basic mode" so your morning doesn't start on a doomscroll.
+- **Safe against mistakes** — a Zen window can last 16 hours at most, your first schedule can be undone for 10 minutes, and a test can be stopped at any time. If WellGuard itself crashes, apps are still freed when their time is over and WellGuard next starts.
 - **Delayed changes** — weakening your own rules (stopping or removing a guard, editing/clearing Zen, switching profiles) is queued behind a non-cancellable **7-day delay**, with a persistent notification until it applies. Willpower dips pass; the delay outlasts them.
 - **Unbypassable by design** — because enforcement is OS-level via Device Owner, Android greys out the uninstall button and force-stop doesn't stop the blocking. Removing it is deliberately effortful (a queued delayed-removal flow is planned; today: ADB or factory reset), not a moment-of-weakness tap.
 

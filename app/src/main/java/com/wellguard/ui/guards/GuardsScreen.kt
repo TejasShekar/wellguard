@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wellguard.data.AppConfig
 import com.wellguard.policy.InstalledApp
 import com.wellguard.services.ClockText
+import com.wellguard.services.CycleState
 import com.wellguard.services.PendingChange
 import com.wellguard.services.PendingRepository
 import com.wellguard.ui.DelayedConfirmDialog
@@ -248,14 +249,15 @@ private fun AddAppScreen(
 
   fun handleSave() {
     val choice = picked ?: return
+    onError(null)
     val useNum = useMin.toDoubleOrNull()
-    if (useNum == null || useNum <= 0) {
-      onError("use minutes must be > 0")
+    if (useNum == null || !CycleState.isValidWindow(useNum)) {
+      onError("Use time must be more than 0 and at most 1440 minutes (24 hours)")
       return
     }
     val freezeNum = freezeMin.toDoubleOrNull()
-    if (freezeNum == null || freezeNum <= 0) {
-      onError("freeze minutes must be > 0")
+    if (freezeNum == null || !CycleState.isValidWindow(freezeNum)) {
+      onError("Freeze time must be more than 0 and at most 1440 minutes (24 hours)")
       return
     }
     viewModel.saveConfig(choice.packageName, choice.appName, useNum, freezeNum) { onError(it) }

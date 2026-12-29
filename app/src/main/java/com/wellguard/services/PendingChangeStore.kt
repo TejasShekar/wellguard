@@ -25,6 +25,8 @@ data class PendingChange(
       else -> null
     }
 
+  val isAboutZen: Boolean get() = type != Type.STOP_CYCLE && type != Type.REMOVE_GUARD
+
   /** The Zen profile this change is about, if any. */
   val profileId: String?
     get() = when (type) {

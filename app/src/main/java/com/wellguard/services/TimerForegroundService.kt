@@ -95,6 +95,8 @@ class TimerForegroundService : Service() {
           intent?.getDoubleExtra(EXTRA_DURATION_MINUTES, DEFAULT_ZEN_NOW_MIN)
             ?: DEFAULT_ZEN_NOW_MIN
         )
+      ACTION_ZEN_STOP_TEST -> if (zenController.isTest()) zenArm() // a real window stays on
+      ACTION_ZEN_UNDO_FIRST -> undoFirstZenSave()
       ACTION_PENDING_APPLY -> applyDuePending()
       ACTION_PENDING_ARM -> armPendingAlarm()
     }
@@ -126,6 +128,10 @@ class TimerForegroundService : Service() {
   // ----- Cycle lifecycle -----
 
   private fun startCycle(packageName: String, useMin: Double, freezeMin: Double) {
+    if (!CycleState.isValidWindow(useMin) || !CycleState.isValidWindow(freezeMin)) {
+      Log.e(TAG, "startCycle refused: use=$useMin freeze=$freezeMin")
+      return
+    }
     val now = System.currentTimeMillis()
     val state = CycleState(
       packageName = packageName,
@@ -184,7 +190,9 @@ class TimerForegroundService : Service() {
     val active = store.allActive()
     Log.i(TAG, "resumeAllFromStore active=${active.size}")
     val now = System.currentTimeMillis()
-    active.forEach { state ->
+    active.forEach { saved ->
+      val state = saved.fixedForClock(now)
+      if (state != saved) store.save(state)
       if (now >= state.phaseEndsAt) {
         // We missed a transition while powered off; fast-forward.
         onPhaseTransition(state.packageName)
@@ -263,8 +271,24 @@ class TimerForegroundService : Service() {
       Log.i(TAG, "zenStartNow: a longer session is active; ignoring")
       return
     }
-    zenController.engage(schedule, ends)
+    zenController.engage(schedule, ends, isTest = true)
     armZenEnd(ends)
+  }
+
+  /**
+   * Remove the first schedule, shortly after it was saved. Not a loosening: there
+   * was no rule a moment before. The time check is here, not only in the UI.
+   */
+  private fun undoFirstZenSave() {
+    if (zenScheduleStore.undoLeftMs() <= 0) {
+      Log.w(TAG, "undo refused: the undo time is over")
+      return
+    }
+    pendingStore.all().filter { it.isAboutZen }.forEach { pendingStore.remove(it.id) }
+    PendingNotifier.show(this, pendingStore.all())
+    armPendingAlarm()
+    zenScheduleStore.clear()
+    zenArm()
   }
 
   private fun armZenStart(at: Long) {
@@ -647,6 +671,8 @@ class TimerForegroundService : Service() {
     const val ACTION_ZEN_START = "zen_start"
     const val ACTION_ZEN_END = "zen_end"
     const val ACTION_ZEN_START_NOW = "zen_start_now"
+    const val ACTION_ZEN_STOP_TEST = "zen_stop_test"
+    const val ACTION_ZEN_UNDO_FIRST = "zen_undo_first"
     const val ACTION_PENDING_APPLY = "pending_apply"
     const val ACTION_PENDING_ARM = "pending_arm"
   }

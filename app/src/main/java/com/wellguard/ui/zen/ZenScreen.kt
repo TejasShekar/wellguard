@@ -131,7 +131,7 @@ fun ZenScreen(viewModel: ZenViewModel, statusViewModel: StatusViewModel, onError
 
   LaunchedEffect(saved) {
     // Show the saved schedule, but never overwrite edits the user has not saved.
-    val schedule = saved
+    val schedule = saved ?: viewModel.undone
     if (schedule != null && (loaded == null || (!unsaved && schedule != loaded))) loadForm(schedule)
   }
 
@@ -142,6 +142,10 @@ fun ZenScreen(viewModel: ZenViewModel, statusViewModel: StatusViewModel, onError
   fun buildSchedule(): ZenSchedule? {
     if (allowed.isEmpty()) {
       onError("Pick at least one allowed app")
+      return null
+    }
+    if (draft().isTooLong) {
+      onError("Zen can last 16 hours at most. Start and end can't be the same time.")
       return null
     }
     return draft()
@@ -190,10 +194,18 @@ fun ZenScreen(viewModel: ZenViewModel, statusViewModel: StatusViewModel, onError
           onError(null)
           viewModel.testStart { onError(it) }
         },
+        onStopTest = {
+          onError(null)
+          viewModel.stopTest { onError(it) }
+        },
+        onUndo = {
+          onError(null)
+          viewModel.undoFirstSave { onError(it) }
+        },
       )
     }
     val zenPending = pending.filter {
-      it.type != PendingChange.Type.STOP_CYCLE && it.type != PendingChange.Type.REMOVE_GUARD
+      it.isAboutZen
     }
     if (zenPending.isNotEmpty()) {
       item { QueuedChangesCard(zenPending, status?.now ?: System.currentTimeMillis(), text) }
@@ -339,7 +351,11 @@ fun ZenScreen(viewModel: ZenViewModel, statusViewModel: StatusViewModel, onError
             }
           }
         }
-        if (endMinute <= startMinute) WgHint("The end is not after the start, so Zen ends the next day.")
+        if (draft().isTooLong) {
+          WgHint("Zen can last 16 hours at most, so you always have some free time. Choose a shorter time.")
+        } else if (endMinute <= startMinute) {
+          WgHint("The end is before the start, so Zen ends the next day.")
+        }
       }
     }
     item {
@@ -477,9 +493,9 @@ fun ZenScreen(viewModel: ZenViewModel, statusViewModel: StatusViewModel, onError
       title = if (isActive) "Start this schedule?" else "Save with the schedule turned off?",
       body = if (isActive) {
         "Zen will run: ${text.window(draft())}. ${allowed.size + 1} apps stay open, counting Settings. " +
-          "It works at once. Later changes take 7 days."
+          "It works at once. You can undo it for 10 minutes. After that, changes take 7 days."
       } else {
-        "Zen will not start by itself, because \"Turn schedule on\" is off. Turning it on later takes 7 days."
+        "Zen will not start by itself, because \"Turn schedule on\" is off. After 10 minutes, turning it on takes 7 days."
       },
       confirmLabel = if (isActive) "Start" else "Save anyway",
       onDismiss = { confirmFirst = false },
@@ -625,6 +641,8 @@ private fun ZenNowCard(
   text: StatusText,
   appName: (String) -> String,
   onTest: () -> Unit,
+  onStopTest: () -> Unit,
+  onUndo: () -> Unit,
 ) {
   WgCard {
     SectionLabel("Now")
@@ -640,8 +658,24 @@ private fun ZenNowCard(
         if (schedule.allowBrowser) listOf("your browser") else emptyList()
       WgHint("Stays open in Zen: ${open.distinct().joinToString()}.")
     }
-    if (status.zenOn) {
-      WgHint("Zen can't be ended early. It ends by itself.")
+    if (schedule != null && status.undoLeftMs > 0) {
+      WgHint("Made a mistake? You can undo this schedule for ${ClockText.duration(status.undoLeftMs)}. Your settings below stay, so you can fix them and save again.")
+      WgButton(
+        label = "Undo this schedule",
+        onClick = onUndo,
+        modifier = Modifier.fillMaxWidth(),
+        variant = WgButtonVariant.Danger,
+      )
+    }
+    if (status.zenIsTest) {
+      WgButton(
+        label = "Stop test",
+        onClick = onStopTest,
+        modifier = Modifier.fillMaxWidth(),
+        variant = WgButtonVariant.Ghost,
+      )
+    } else if (status.zenOn) {
+      if (status.undoLeftMs <= 0) WgHint("Zen can't be ended early. It ends by itself.")
     } else {
       WgButton(
         label = "Test: start 1 min",

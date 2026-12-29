@@ -42,8 +42,8 @@ class ZenViewModel(application: Application) : AndroidViewModel(application) {
 
   fun saveSchedule(schedule: ZenSchedule, onError: (String) -> Unit) {
     try {
-      if (this.schedule.value == null) {
-        container.zen.setSchedule(schedule)
+      if (profiles.value.isEmpty()) {
+        container.zen.saveFirstSchedule(schedule)
       } else {
         container.pending.requestSaveZen(schedule)
       }
@@ -76,10 +76,23 @@ class ZenViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun stopTest(onError: (String) -> Unit) {
+    runCatching { container.zen.stopTest() }.onFailure { onError("stop test failed: ${it.message}") }
+  }
+
+  /** The schedule that was just undone, so the form can offer it again to fix. */
+  var undone: ZenSchedule? = null
+    private set
+
+  fun undoFirstSave(onError: (String) -> Unit) {
+    undone = schedule.value
+    runCatching { container.zen.undoFirstSave() }.onFailure { onError("undo failed: ${it.message}") }
+  }
+
   fun createProfile(schedule: ZenSchedule, onError: (String) -> Unit) {
     try {
       if (profiles.value.isEmpty()) {
-        container.zen.setSchedule(schedule)
+        container.zen.saveFirstSchedule(schedule)
       } else {
         container.pending.requestCreateProfile(schedule)
         container.pending.requestSwitchProfile(schedule.id)

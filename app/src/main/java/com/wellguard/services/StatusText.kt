@@ -11,6 +11,9 @@ data class Status(
   val cycles: List<CycleState>,
   /** Apps that should be frozen but, according to Android, are not. */
   val notFrozen: Set<String>,
+  val zenIsTest: Boolean = false,
+  /** Time left to undo the first Zen schedule, or 0. */
+  val undoLeftMs: Long = 0,
 ) {
   val frozenGuards: List<CycleState>
     get() = cycles.filter { it.phase == CycleState.Phase.FREEZE && it.packageName !in notFrozen }
@@ -43,7 +46,8 @@ class StatusText(
   }
 
   fun zenTitle(s: Status): String =
-    if (s.zenEndsAt != null) "Zen is on until ${clock.at(s.zenEndsAt, s.now)}" else "Zen is on"
+    (if (s.zenIsTest) "Zen test is on" else "Zen is on") +
+      (s.zenEndsAt?.let { " until ${clock.at(it, s.now)}" }.orEmpty())
 
   /** One fact per line, most useful first. */
   fun details(s: Status): List<String> = buildList {

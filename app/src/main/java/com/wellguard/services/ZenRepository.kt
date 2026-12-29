@@ -29,9 +29,9 @@ class ZenRepository(context: Context) {
     scheduleStore.addChangeListener(scheduleListener)
   }
 
-  fun setSchedule(schedule: ZenSchedule) {
-    scheduleStore.save(schedule)
-    scheduleStore.setActiveId(schedule.id)
+  /** Saves the very first schedule. It works at once, and can be undone for a short time. */
+  fun saveFirstSchedule(schedule: ZenSchedule) {
+    scheduleStore.saveFirst(schedule)
     _schedule.value = schedule
     _profiles.value = scheduleStore.allProfiles()
     sendServiceAction(TimerForegroundService.ACTION_ZEN_ARM)
@@ -77,6 +77,10 @@ class ZenRepository(context: Context) {
     ContextCompat.startForegroundService(appContext, intent)
     return true
   }
+
+  fun stopTest() = sendServiceAction(TimerForegroundService.ACTION_ZEN_STOP_TEST)
+
+  fun undoFirstSave() = sendServiceAction(TimerForegroundService.ACTION_ZEN_UNDO_FIRST)
 
   fun defaultBrowserPackage(): String? = ZenController(appContext).resolveDefaultBrowser()
 
