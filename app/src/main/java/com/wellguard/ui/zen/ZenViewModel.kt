@@ -18,6 +18,7 @@ class ZenViewModel(application: Application) : AndroidViewModel(application) {
 
   val schedule: StateFlow<ZenSchedule?> = container.zen.schedule
   val isActive: StateFlow<Boolean> = container.zen.isActive
+  val sessionEndsAt: StateFlow<Long?> = container.zen.sessionEndsAt
   val pending: StateFlow<List<PendingChange>> = container.pending.pending
   val profiles: StateFlow<List<ZenSchedule>> = container.zen.profiles
 

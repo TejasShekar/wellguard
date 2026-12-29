@@ -23,7 +23,7 @@ Enforcement runs entirely in a native foreground service — it keeps working ev
 
 ## How the blocking works
 
-WellGuard runs as an Android **Device Owner** (set once over ADB). That privilege lets it call `DevicePolicyManager.setPackagesSuspended()` to suspend/unsuspend apps at the package level. Android refuses to suspend system-critical packages (the emergency dialer, System UI, Settings), so no configuration can brick the phone — emergency calling always survives.
+WellGuard runs as an Android **Device Owner** (set once over ADB). That privilege lets it call `DevicePolicyManager.setPackagesSuspended()` to suspend/unsuspend apps at the package level. Android refuses to suspend system-critical packages (such as the emergency dialer, the default dialer and the active launcher), and WellGuard itself never suspends Settings, so no configuration can brick the phone — emergency calling always survives.
 
 ## Status & roadmap
 

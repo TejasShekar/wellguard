@@ -23,6 +23,9 @@ class ZenRepository(context: Context) {
   private val _isActive = MutableStateFlow(stateStore.isActive())
   val isActive: StateFlow<Boolean> = _isActive.asStateFlow()
 
+  private val _sessionEndsAt = MutableStateFlow(stateStore.load()?.sessionEndsAt)
+  val sessionEndsAt: StateFlow<Long?> = _sessionEndsAt.asStateFlow()
+
   private val scheduleListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
     _schedule.value = scheduleStore.load()
     _profiles.value = scheduleStore.allProfiles()
@@ -30,6 +33,7 @@ class ZenRepository(context: Context) {
 
   private val stateListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
     _isActive.value = stateStore.isActive()
+    _sessionEndsAt.value = stateStore.load()?.sessionEndsAt
   }
 
   init {

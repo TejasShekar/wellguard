@@ -36,7 +36,7 @@ class ZenController(private val context: Context) {
    */
   fun engage(schedule: ZenSchedule, sessionEndsAt: Long) {
     val allow = HashSet(schedule.allowedPackages)
-    allow.add(context.packageName) // never suspend ourselves
+    allow.addAll(suspender.neverSuspended())
     if (schedule.allowBrowser) resolveDefaultBrowser()?.let { allow.add(it) }
 
     val plan = SuspensionPlan.zenEngage(

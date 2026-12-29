@@ -1,5 +1,7 @@
 package com.wellguard.ui.zen
 
+import android.content.Context
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,10 +39,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wellguard.services.ZenSchedule
+import com.wellguard.services.ZenTime
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import com.wellguard.services.PendingChange
@@ -48,6 +52,8 @@ import com.wellguard.services.PendingNotifier
 import com.wellguard.services.PendingRepository
 import com.wellguard.ui.DelayedConfirmDialog
 import java.text.SimpleDateFormat
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 import com.wellguard.ui.SectionLabel
@@ -64,14 +70,26 @@ import com.wellguard.ui.theme.WgSpace
 
 private val DAY_LABELS = listOf("S", "M", "T", "W", "T", "F", "S")
 
-private fun formatHHMM(minuteOfDay: Int): String =
-  "%02d:%02d".format(minuteOfDay / 60, minuteOfDay % 60)
+/** Clock time the way the phone shows it, so 4:00 AM can't be mistaken for 4:00 PM. */
+private fun formatMinuteOfDay(context: Context, minuteOfDay: Int): String {
+  val pattern = if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a"
+  return LocalTime.of(minuteOfDay / 60, minuteOfDay % 60)
+    .format(DateTimeFormatter.ofPattern(pattern, Locale.US))
+}
+
+/** Same, with the weekday: "Wed 4:00 AM". */
+private fun formatDayAndTime(context: Context, epochMs: Long): String {
+  val pattern = if (DateFormat.is24HourFormat(context)) "EEE HH:mm" else "EEE h:mm a"
+  return SimpleDateFormat(pattern, Locale.US).format(Date(epochMs))
+}
 
 @Composable
 fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
   val palette = LocalWgPalette.current
   val saved by viewModel.schedule.collectAsState()
   val zenActive by viewModel.isActive.collectAsState()
+  val sessionEndsAt by viewModel.sessionEndsAt.collectAsState()
+  val context = LocalContext.current
   val pending by viewModel.pending.collectAsState()
   val profiles by viewModel.profiles.collectAsState()
   val apps by viewModel.apps.collectAsState()
@@ -282,7 +300,7 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
               modifier = Modifier.fillMaxWidth(),
             ) {
               Text(
-                text = formatHHMM(startMinute),
+                text = formatMinuteOfDay(context, startMinute),
                 fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                 fontSize = 15.sp,
                 color = palette.text,
@@ -296,7 +314,7 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
               modifier = Modifier.fillMaxWidth(),
             ) {
               Text(
-                text = formatHHMM(endMinute),
+                text = formatMinuteOfDay(context, endMinute),
                 fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                 fontSize = 15.sp,
                 color = palette.text,
@@ -428,6 +446,22 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
           }
         },
         modifier = Modifier.fillMaxWidth(),
+      )
+    }
+    item {
+      val endsAt = sessionEndsAt
+      val schedule = saved
+      WgHint(
+        when {
+          zenActive && endsAt != null ->
+            "Zen is on until ${formatDayAndTime(context, endsAt)}. Frozen apps are grey on the home screen."
+          schedule == null -> "Zen is off. Save a schedule first."
+          !schedule.isActive -> "Zen is off, and the saved schedule is not enabled."
+          else -> {
+            val next = ZenTime.nextStartMillis(schedule, System.currentTimeMillis())
+            "Zen is off now. Next start: ${formatDayAndTime(context, next)}."
+          }
+        },
       )
     }
     item {
@@ -587,7 +621,7 @@ private fun ZenTimePickerDialog(
   val state = rememberTimePickerState(
     initialHour = initialMinute / 60,
     initialMinute = initialMinute % 60,
-    is24Hour = true,
+    is24Hour = DateFormat.is24HourFormat(LocalContext.current),
   )
   AlertDialog(
     onDismissRequest = onDismiss,
