@@ -17,6 +17,9 @@ data class InstalledApp(
   val packageName: String,
   val appName: String,
   val isSystem: Boolean,
+  /** Never frozen, whatever the user chooses. */
+  val alwaysOpen: Boolean = false,
+  val role: EssentialApps.Role? = null,
 )
 
 class DevicePolicyRepository(context: Context) {
@@ -99,6 +102,9 @@ class DevicePolicyRepository(context: Context) {
     val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
     val resolved = pm.queryIntentActivities(query, 0)
     val selfPackage = appContext.packageName
+    val essentials = EssentialApps(appContext)
+    val alwaysOpen = essentials.alwaysOpen()
+    val roles = essentials.roles()
     val seen = HashSet<String>()
     val out = ArrayList<InstalledApp>()
     for (info in resolved) {
@@ -107,7 +113,7 @@ class DevicePolicyRepository(context: Context) {
       if (!seen.add(pkg)) continue
       val appInfo = info.activityInfo.applicationInfo
       val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-      out.add(InstalledApp(pkg, info.loadLabel(pm).toString(), isSystem))
+      out.add(InstalledApp(pkg, info.loadLabel(pm).toString(), isSystem, pkg in alwaysOpen, roles[pkg]))
     }
     out.sortBy { it.appName.lowercase() }
     out

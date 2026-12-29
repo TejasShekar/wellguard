@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.wellguard.services.ZenSchedule
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import com.wellguard.policy.EssentialApps
 import com.wellguard.services.ClockText
 import com.wellguard.services.PendingChange
 import com.wellguard.services.Status
@@ -139,11 +140,21 @@ fun ZenScreen(viewModel: ZenViewModel, statusViewModel: StatusViewModel, onError
     viewModel.loadAppsIfEmpty { onError(it) }
   }
 
+  val suggested = apps.filter { it.role?.preselect == true && !it.alwaysOpen }.map { it.packageName }.toSet()
+  val alwaysOpen = apps.filter { it.alwaysOpen }.map { it.packageName }.toSet()
+  val clockApp = apps.firstOrNull { it.role == EssentialApps.Role.CLOCK }
+  val alarmWarning = if (clockApp != null && clockApp.packageName !in allowed + alwaysOpen) {
+    "${clockApp.appName} will be frozen, so your alarm may not ring."
+  } else {
+    null
+  }
+
+  LaunchedEffect(apps) {
+    // Very first setup: start with the apps most people need, so nobody forgets the alarm.
+    if (saved == null && loaded == null && viewModel.undone == null && allowed.isEmpty()) allowed = suggested
+  }
+
   fun buildSchedule(): ZenSchedule? {
-    if (allowed.isEmpty()) {
-      onError("Pick at least one allowed app")
-      return null
-    }
     if (draft().isTooLong) {
       onError("Zen can last 16 hours at most. Start and end can't be the same time.")
       return null
@@ -154,7 +165,7 @@ fun ZenScreen(viewModel: ZenViewModel, statusViewModel: StatusViewModel, onError
   fun startNewProfile() {
     profileId = java.util.UUID.randomUUID().toString()
     profileName = "Profile ${profiles.size + 1}"
-    allowed = emptySet()
+    allowed = suggested
     days = emptySet()
     allowBrowser = false
     isActive = false
@@ -190,6 +201,7 @@ fun ZenScreen(viewModel: ZenViewModel, statusViewModel: StatusViewModel, onError
         status = status,
         text = text,
         appName = statusViewModel::appName,
+        alwaysOpen = alwaysOpen,
         onTest = {
           onError(null)
           viewModel.testStart { onError(it) }
@@ -417,8 +429,9 @@ fun ZenScreen(viewModel: ZenViewModel, statusViewModel: StatusViewModel, onError
     }
     item {
       WgCard {
-        SectionLabel("Apps that stay open (${allowed.size} selected)")
-        WgHint("Choose what you need: calls, messages, camera. Settings always stays open. A frozen Clock app may not ring your alarm.")
+        SectionLabel("Apps that stay open (${(allowed - alwaysOpen).size} selected)")
+        WgHint("Choose what you need. Phone, Settings and your home screen always stay open, so you can always call.")
+        alarmWarning?.let { WgBody(it, fontWeight = FontWeight.SemiBold) }
         if (loadingApps) {
           Box(
             modifier = Modifier
@@ -430,13 +443,14 @@ fun ZenScreen(viewModel: ZenViewModel, statusViewModel: StatusViewModel, onError
           }
         }
         Column {
-          apps.forEach { app ->
-            val on = allowed.contains(app.packageName)
+          // Essential apps first; the list is long, and these matter most.
+          apps.sortedBy { if (it.alwaysOpen) 0 else if (it.role != null) 1 else 2 }.forEach { app ->
+            val on = app.alwaysOpen || app.packageName in allowed
             Column {
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .clickable {
+                  .clickable(enabled = !app.alwaysOpen) {
                     allowed = if (on) allowed - app.packageName else allowed + app.packageName
                   }
                   .padding(vertical = WgSpace.xs),
@@ -444,6 +458,7 @@ fun ZenScreen(viewModel: ZenViewModel, statusViewModel: StatusViewModel, onError
               ) {
                 Checkbox(
                   checked = on,
+                  enabled = !app.alwaysOpen,
                   onCheckedChange = {
                     allowed = if (on) allowed - app.packageName else allowed + app.packageName
                   },
@@ -452,6 +467,8 @@ fun ZenScreen(viewModel: ZenViewModel, statusViewModel: StatusViewModel, onError
                   WgBody(app.appName)
                   WgMono(app.packageName)
                 }
+                val tag = if (app.alwaysOpen) "Always open" else app.role?.label
+                if (tag != null) SectionLabel(tag)
               }
               HorizontalDivider(color = palette.border, thickness = 0.5.dp)
             }
@@ -492,7 +509,8 @@ fun ZenScreen(viewModel: ZenViewModel, statusViewModel: StatusViewModel, onError
     DelayedConfirmDialog(
       title = if (isActive) "Start this schedule?" else "Save with the schedule turned off?",
       body = if (isActive) {
-        "Zen will run: ${text.window(draft())}. ${allowed.size + 1} apps stay open, counting Settings. " +
+        "Zen will run: ${text.window(draft())}. ${(allowed + alwaysOpen).size} apps stay open. " +
+          alarmWarning?.let { "$it " }.orEmpty() +
           "It works at once. You can undo it for 10 minutes. After that, changes take 7 days."
       } else {
         "Zen will not start by itself, because \"Turn schedule on\" is off. After 10 minutes, turning it on takes 7 days."
@@ -640,6 +658,7 @@ private fun ZenNowCard(
   status: Status?,
   text: StatusText,
   appName: (String) -> String,
+  alwaysOpen: Set<String>,
   onTest: () -> Unit,
   onStopTest: () -> Unit,
   onUndo: () -> Unit,
@@ -654,8 +673,9 @@ private fun ZenNowCard(
     val schedule = status.schedule
     if (schedule != null) {
       WgHint("Schedule \"${schedule.name}\": ${text.window(schedule)}.")
-      val open = schedule.allowedPackages.map(appName) + "Settings" +
-        if (schedule.allowBrowser) listOf("your browser") else emptyList()
+      val open = (schedule.allowedPackages - alwaysOpen).map(appName) +
+        (if (schedule.allowBrowser) listOf("your browser") else emptyList()) +
+        "Phone, Settings and your home screen"
       WgHint("Stays open in Zen: ${open.distinct().joinToString()}.")
     }
     if (schedule != null && status.undoLeftMs > 0) {

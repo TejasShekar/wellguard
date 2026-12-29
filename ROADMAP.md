@@ -57,7 +57,7 @@ Cycle engine, Zen + focus profiles, delayed changes (queue path), insights, perm
 
 ### Immediate next step
 
-Land the rest of the hardening block in §7 (essential-apps interlock, consent screen, monotonic-clock pendings), then cut the first properly signed alpha to contributor OEM testers.
+Land the rest of the hardening block in §7 (consent screen, monotonic-clock pendings), then cut the first properly signed alpha to contributor OEM testers.
 
 ---
 
@@ -272,7 +272,7 @@ Operating law: **tightening is instant; loosening takes time. Nobody else decide
 | Clock manipulation to force-apply pendings | Date, time and time zone settings are locked while a rule is on or a change waits, and the phone sets them itself (shipped). **Still planned:** monotonic elapsed-time accumulation as a second layer |
 | Legitimate schedule change | Automatic application at effectiveAt (exact alarm + boot re-check) |
 | Reboot during freeze/use | DPM state persists; BootReceiver resume at first unlock fast-forwards (validated) |
-| Misconfigured Zen suspends launcher/dialer | **Planned interlock:** default launcher + default dialer + emergency always allowlisted regardless of user config (DPM already refuses SystemUI/emergency, and on Android 11 the default launcher and dialer; WellGuard refuses Settings) |
+| Misconfigured Zen suspends launcher/dialer | WellGuard never freezes the default launcher, default dialer or Settings, whatever the user chooses (shipped); DPM refuses SystemUI/emergency. A new profile starts with Clock, Messages and Maps ticked, and a frozen Clock shows a warning |
 | App crashes at every start while apps are frozen | `LockoutFailsafe` runs before all other code and frees whatever is over (checked with a build that always crashes) |
 | Mistake in the first Zen schedule | 10-minute undo, 16 h daily limit, warning before saving (shipped) |
 | App malfunction traps user | Bounded sessions (concrete ends), unlock-gated resume, queued REMOVE_APP (shipped), Settings/ADB/factory-reset exits documented at consent |
@@ -285,7 +285,7 @@ Operating law: **tightening is instant; loosening takes time. Nobody else decide
 
 1. **Monotonic pendings:** effectiveAt from accumulated elapsed time (survives reboot via boot-segment carry-over in prefs; wall-clock jumps beyond a small skew don't count as progress). Unit tests: jump-forward, jump-back, reboot segments.
 2. **`REMOVE_APP` pending — DONE (2026-12-29).** Request removal → 7 days → service clears Device Owner + opens uninstaller (user confirms in system dialog). Same notification/arming as other pendings.
-3. **Essential-apps interlock:** Zen engage always adds default launcher, default dialer (and keeps own package) to the allowlist; Guards picker warns/blocks guarding them.
+3. **Essential-apps interlock — DONE (2026-12-29).** Zen engage always adds default launcher, default dialer (and keeps own package) to the allowlist; Guards picker warns/blocks guarding them.
 4. **Consent screen:** before Device Owner setup, plain-language tradeoff + every exit (queued removal, Settings per-OEM steps, ADB command, factory reset) + acknowledgement persisted.
 5. **Live due-apply soak:** leave a real pending (e.g. REMOVE_GUARD on a spare profile) to fire naturally after 7 days; verify apply + notification clear on device.
 
