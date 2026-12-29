@@ -18,6 +18,7 @@ class ZenViewModel(application: Application) : AndroidViewModel(application) {
 
   val schedule: StateFlow<ZenSchedule?> = container.zen.schedule
   val isActive: StateFlow<Boolean> = container.zen.isActive
+  val sessionEndsAt: StateFlow<Long?> = container.zen.sessionEndsAt
   val pending: StateFlow<List<PendingChange>> = container.pending.pending
   val profiles: StateFlow<List<ZenSchedule>> = container.zen.profiles
 
@@ -69,7 +70,9 @@ class ZenViewModel(application: Application) : AndroidViewModel(application) {
       return
     }
     try {
-      container.zen.startZenNow(1.0)
+      if (!container.zen.startZenNow(1.0)) {
+        onError("Zen is already on, so the test was skipped")
+      }
     } catch (e: Exception) {
       onError("start Zen now failed: ${e.message}")
     }

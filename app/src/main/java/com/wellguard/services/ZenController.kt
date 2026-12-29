@@ -1,87 +1,96 @@
 package com.wellguard.services
 
-import android.app.admin.DevicePolicyManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.util.Log
-import com.wellguard.receivers.DeviceAdminReceiver
 
 /**
  * Enforces Zen mode: during a window, suspend EVERYTHING except the allowlist
  * (the inverse of the cycle engine's block-a-named-set). Pure enforcement — no
  * scheduling here; the foreground service drives engage()/disengage() via alarms.
  *
- * DPM refuses to suspend system-critical packages (emergency dialer, SystemUI,
- * Settings) and returns them in its failed list, so an over-aggressive allowlist
- * cannot brick the phone.
+ * DPM refuses to suspend system-critical packages and reports them back, so an
+ * over-aggressive allowlist cannot brick the phone.
  */
 class ZenController(private val context: Context) {
 
   private val pm: PackageManager get() = context.packageManager
-  private val dpm: DevicePolicyManager
-    get() = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-  private val admin: ComponentName get() = ComponentName(context, DeviceAdminReceiver::class.java)
+  private val suspender by lazy { PackageSuspender(context) }
   private val stateStore by lazy { ZenStateStore(context) }
   private val cycleStore by lazy { CycleStateStore(context) }
 
   fun isActive(): Boolean = stateStore.isActive()
 
+  /** Apps the live session holds suspended; empty when Zen is off. */
+  fun heldPackages(): Set<String> = stateStore.load()?.suspendedByZen?.toSet().orEmpty()
+
+  fun sessionEndsAt(): Long? = stateStore.load()?.sessionEndsAt
+
   /**
-   * Engage Zen: suspend all launchable packages outside the allowlist, then
-   * record exactly what was suspended (requested minus DPM's failed set).
+   * Engage Zen: suspend all launchable packages outside the allowlist, and
+   * release apps an earlier engage held that are allowed now. Records exactly
+   * what Zen holds; if DPM refused everything, no session is recorded, so nothing
+   * claims Zen is on.
    */
   fun engage(schedule: ZenSchedule, sessionEndsAt: Long) {
     val allow = HashSet(schedule.allowedPackages)
-    allow.add(context.packageName) // never suspend ourselves
+    allow.addAll(suspender.neverSuspended())
     if (schedule.allowBrowser) resolveDefaultBrowser()?.let { allow.add(it) }
 
-    val toSuspend = launchablePackages().filter { it !in allow }
-    if (toSuspend.isEmpty()) {
+    val plan = SuspensionPlan.zenEngage(
+      launchable = suspender.launchablePackages(),
+      allowed = allow,
+      previouslyHeld = heldPackages(),
+      frozenByCycles = cycleStore.frozenPackages(),
+    )
+    if (plan.suspend.isEmpty()) {
       Log.w(TAG, "engage: nothing to suspend (allowlist covers everything?)")
     }
 
-    val failed: Set<String> = runCatching {
-      dpm.setPackagesSuspended(admin, toSuspend.toTypedArray(), true)?.toSet() ?: emptySet()
-    }.getOrElse {
-      Log.e(TAG, "engage: setPackagesSuspended failed: ${it.message}")
-      emptySet()
+    val refused = suspender.setSuspended(plan.suspend, true)
+    val stuck = suspender.setSuspended(plan.release, false)
+    val held = plan.heldAfter(refused, stuck)
+    if (held.isEmpty() && plan.suspend.isNotEmpty()) {
+      Log.e(TAG, "Zen could not engage: all ${plan.suspend.size} suspensions refused")
+      stateStore.clear()
+      return
     }
 
-    val actuallySuspended = toSuspend.filter { it !in failed }
     stateStore.save(
       ZenState(
         sessionStartedAt = System.currentTimeMillis(),
         sessionEndsAt = sessionEndsAt,
-        suspendedByZen = actuallySuspended,
+        suspendedByZen = held.toList(),
       )
     )
-    Log.i(TAG, "Zen engaged: suspended=${actuallySuspended.size} failed=${failed.size} endsAt=$sessionEndsAt")
+    Log.i(TAG, "Zen engaged: suspended=${held.size} failed=${refused.size} released=${plan.release.size - stuck.size} endsAt=$sessionEndsAt")
   }
 
   /**
-   * Disengage Zen: restore each app Zen suspended to whatever its cycle now
-   * requires. An app whose cycle is mid-FREEZE stays suspended; everything else
-   * is unsuspended. Never blanket-unsuspends.
+   * Disengage Zen: release every app except those whose cycle is mid-FREEZE.
+   * Also works when the saved state is damaged, because the system is asked
+   * which apps are suspended.
    */
   fun disengage() {
-    val state = stateStore.load()
-    if (state == null) {
-      Log.i(TAG, "disengage: no active Zen state")
-      return
-    }
-    val toUnsuspend = state.suspendedByZen.filter { pkg ->
-      val cycle = cycleStore.load(pkg)
-      cycle == null || cycle.phase != CycleState.Phase.FREEZE
-    }
-    runCatching {
-      dpm.setPackagesSuspended(admin, toUnsuspend.toTypedArray(), false)
-    }.onFailure { Log.w(TAG, "disengage: unsuspend failed: ${it.message}") }
-
+    release(recorded = heldPackages(), stillHeld = emptySet())
     stateStore.clear()
-    Log.i(TAG, "Zen disengaged: unsuspended=${toUnsuspend.size} keptFrozen=${state.suspendedByZen.size - toUnsuspend.size}")
+    Log.i(TAG, "Zen disengaged")
+  }
+
+  /**
+   * Release suspended apps that neither Zen nor a cycle owns any more, such as
+   * after a failed unsuspend or a damaged record. Safe to call at any time.
+   */
+  fun releaseOrphans() = release(recorded = emptySet(), stillHeld = heldPackages())
+
+  private fun release(recorded: Set<String>, stillHeld: Set<String>) {
+    val suspended = recorded + suspender.launchablePackages().filter(suspender::isSuspended)
+    val orphans = SuspensionPlan.orphans(suspended, cycleStore.frozenPackages(), stillHeld)
+    if (orphans.isEmpty()) return
+    val refused = suspender.setSuspended(orphans, false)
+    Log.i(TAG, "released=${orphans.size - refused.size} refused=${refused.size}")
   }
 
   fun resolveDefaultBrowser(): String? {
@@ -89,13 +98,6 @@ class ZenController(private val context: Context) {
     val info = pm.resolveActivity(browse, PackageManager.MATCH_DEFAULT_ONLY)
     val pkg = info?.activityInfo?.packageName
     return if (pkg == null || pkg == "android") null else pkg
-  }
-
-  private fun launchablePackages(): List<String> {
-    val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    return pm.queryIntentActivities(query, 0)
-      .map { it.activityInfo.packageName }
-      .distinct()
   }
 
   private companion object {

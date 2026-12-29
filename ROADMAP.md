@@ -212,6 +212,9 @@ component name, and the ADB command in every doc. Not worth it. Users never see 
 - **Reboot resume is unlock-gated.** `BOOT_COMPLETED` is held until first unlock (credential-encrypted prefs); delivery can lag ~1 min more on OEM broadcast queues. Check `WellGuardBoot` logs *after* unlock.
 - **Removing Device Owner is OEM capture-the-flag.** `dpm remove-active-admin` refuses non-test admins; Settings Deactivate is frozen for Device Owner; ASUS ZenUI hides any "Remove device owner" entry (verified 2026-12-13; a temporary in-app Remove build was used once on the dev device and reverted unshipped). Document per-OEM removal paths in the consent/onboarding copy.
 - **Gradle/Kotlin daemons balloon idle RSS** (measured 7.6 GB combined uncapped on a 13 GB machine). Heaps are capped in `gradle.properties`; `./gradlew --stop` reclaims when idle — but that stops *all* projects' daemons from that Gradle home, so don't run it while another project's agent is mid-build.
+- **An app can have two owners at once (cycle FREEZE and Zen).** Each path used to call DPM on its own, so a cycle turning to USE freed an app that Zen was holding, and re-engaging Zen forgot apps it had frozen. Both now go through `SuspensionPlan`, and `releaseOrphans()` asks the system which apps are suspended instead of trusting our own records.
+- **"Test: start 1 min" used to replace the real Zen end time**, which unlocked everything a minute later. A test may now only lengthen a session, and the end alarm re-checks the schedule.
+- **Android 11 does let Device Owner suspend Settings, and that breaks frozen-app taps after a reboot.** `com.android.settings/.FallbackHome` is the temporary home during boot; when suspended, `ActionDisabledByAdminDialog` lands in the home task, and later taps on frozen apps show the last used app with no dialog. `PackageSuspender` now never suspends Settings.
 - **Git identity.** The global `~/.gitconfig` is a work identity; the personal one only
   auto-loads for paths under `~/Personal/`. This repo sits outside that, so early commits
   were authored with the wrong email and needed a history rewrite. **If this repo ever moves
@@ -263,7 +266,7 @@ Operating law: **tightening is instant; loosening takes time. Nobody else decide
 | Clock manipulation to force-apply pendings | **Planned hardening:** monotonic elapsed-time accumulation across boots + wall-jump detection (current wall-clock compare is a known hole) |
 | Legitimate schedule change | Automatic application at effectiveAt (exact alarm + boot re-check) |
 | Reboot during freeze/use | DPM state persists; BootReceiver resume at first unlock fast-forwards (validated) |
-| Misconfigured Zen suspends launcher/dialer | **Planned interlock:** default launcher + default dialer + emergency always allowlisted regardless of user config (DPM already refuses Settings/SystemUI/emergency) |
+| Misconfigured Zen suspends launcher/dialer | **Planned interlock:** default launcher + default dialer + emergency always allowlisted regardless of user config (DPM already refuses SystemUI/emergency, and on Android 11 the default launcher and dialer; WellGuard refuses Settings) |
 | App malfunction traps user | Bounded sessions (concrete ends), unlock-gated resume, queued REMOVE_APP (planned), Settings/ADB/factory-reset exits documented at consent |
 | AP unavailable/compromised | TOTP (if built) is acceleration only; delay floor needs no second person |
 | Maintainer impersonation / key compromise | No master key exists (§2) |

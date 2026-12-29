@@ -13,6 +13,7 @@ alternatives, and the v2 plan live in [`ROADMAP.md`](./ROADMAP.md).
 
 - `services/` — enforcement. Runs with the UI dead; never route enforcement
   decisions through the UI layer.
+- `services/SuspensionPlan.kt` + `PackageSuspender.kt` — who may freeze an app. An app is suspended while its cycle is in FREEZE **or** the live Zen session holds it (`ZenState.suspendedByZen`), and released only when neither wants it. `PackageSuspender` is the only class that calls DPM suspend; it returns what was refused (all of it if the call threw), and never suspends WellGuard or Settings (Android 11 allows suspending Settings, but it hosts the boot-time home screen; see ROADMAP §5). `ZenController.releaseOrphans()` runs on every resume and frees suspended apps that no owner wants.
 - `services/CycleStateStore.kt`, `ZenSchedule.kt` (incl. `ZenTime`), `ZenState.kt` — persisted contracts: SharedPreferences files `wellguard.cycle` / `wellguard.zen` / `wellguard.zen.state` and their JSON shapes are read by the service and BootReceiver. Additive changes only unless a task explicitly redefines the format. `ZenSchedule` carries `id`/`name` (defaults keep legacy JSON parsing); the store keeps per-profile entries `schedule:<id>` + `activeId` in `wellguard.zen`, reads the legacy single `schedule` key as the "default" profile fallback, and `load()` returns the ACTIVE profile. Deleting the active profile clears activeId (no fallback).
 - `policy/DevicePolicyRepository.kt` — Device Owner checks, suspend calls,
   installed-apps query.
@@ -38,6 +39,7 @@ alternatives, and the v2 plan live in [`ROADMAP.md`](./ROADMAP.md).
 - `minSdk 29` (Android 10), `targetSdk 36`, `compileSdk 37.1`.
 - DPM-suspended apps cannot launch, so the (future) AccessibilityService
   fallback and DPM enforcement are mutually exclusive — never run both.
+- Never call `setPackagesSuspended` outside `PackageSuspender`, and never unsuspend without asking `SuspensionPlan`. `ACTION_ZEN_END` re-checks the schedule (`zenArm`), so it cannot end Zen inside a real window; only a due `END_ZEN_NOW` can.
 - Weakening changes are delayed 7 days via pendings: stop/remove guard, edit/clear Zen, end Zen early, create/switch/delete profiles. The first-ever guard/profile is instant (it can only tighten). Starting cycles and Zen test-starts stay instant.
 - **No master key, no instant removal.** A universal/creator unlock key and an instant in-app Remove button were both considered and rejected (attack-vector/social-engineering/OSS-trust reasons in ROADMAP §2). Removal paths stay deliberately effortful: queued delayed removal (planned `REMOVE_APP`), Settings Device Owner removal, ADB, factory reset. If a break-glass lane is ever revisited, the only acceptable shape is opt-in at setup, per-install asymmetric signed tokens — see ROADMAP §2.
 - **Pendings are wall-clock based today — known tamper hole.** A user changing date/time in Settings can force-apply pendings early. Monotonic elapsed-time accumulation is planned hardening (ROADMAP §7); do not build new wall-clock-dependent security decisions on `effectiveAt` alone.

@@ -99,4 +99,18 @@ class SerializationTest {
     assertEquals("default", parsed.id)
     assertEquals("Default", parsed.name)
   }
+
+  @Test
+  fun damagedAppConfigEntryDoesNotHideOthers() {
+    val good = AppConfig("com.example.app", "Example", 10.0, 60.0, 1L, 2L)
+    var damaged = 0
+    val raw = """[{"packageName":"com.broken"},${good.toJsonObject()},7]"""
+    assertEquals(listOf(good), AppConfig.listFromJson(raw) { damaged++ })
+    assertEquals(2, damaged)
+  }
+
+  @Test
+  fun unreadableAppConfigListIsEmpty() {
+    assertEquals(emptyList<AppConfig>(), AppConfig.listFromJson("not json"))
+  }
 }
