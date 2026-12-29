@@ -22,6 +22,8 @@ data class AppConfig(
   val freezeWindowMinutes: Double,
   val createdAt: Long,
   val updatedAt: Long,
+  /** See [com.wellguard.services.CycleState.openLimit]. */
+  val openLimit: Int = 0,
 ) {
 
   fun toJsonObject(): JSONObject = JSONObject().apply {
@@ -31,6 +33,7 @@ data class AppConfig(
     put("freezeWindowMinutes", freezeWindowMinutes)
     put("createdAt", createdAt)
     put("updatedAt", updatedAt)
+    put("openLimit", openLimit)
   }
 
   companion object {
@@ -41,6 +44,7 @@ data class AppConfig(
       freezeWindowMinutes = obj.getDouble("freezeWindowMinutes"),
       createdAt = obj.getLong("createdAt"),
       updatedAt = obj.getLong("updatedAt"),
+      openLimit = obj.optInt("openLimit", 0),
     )
 
     /** Reads each entry on its own, so one damaged entry cannot hide (and later erase) the others. */
@@ -78,13 +82,14 @@ class AppConfigStore(context: Context) {
     appName: String,
     useWindowMinutes: Double,
     freezeWindowMinutes: Double,
+    openLimit: Int = 0,
   ) {
     store.edit { prefs ->
       val now = System.currentTimeMillis()
       val existing = readConfigs(prefs).associateBy { it.packageName }
       val createdAt = existing[packageName]?.createdAt ?: now
       val updated = existing.values.filter { it.packageName != packageName } +
-        AppConfig(packageName, appName, useWindowMinutes, freezeWindowMinutes, createdAt, now)
+        AppConfig(packageName, appName, useWindowMinutes, freezeWindowMinutes, createdAt, now, openLimit)
       writeConfigs(prefs, updated)
     }
   }

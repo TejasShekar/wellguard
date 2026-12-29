@@ -167,6 +167,8 @@ alpha targets technical early adopters who accept the ADB step. **Status 2026-12
 
 **Usage insights — DONE (2026-12-13).** Insights tab ranks per-app foreground time (Today/7 days) from `UsageStatsManager` with proportional bars. Charts/streaks/digest remain possible follow-ups, not commitments.
 
+**Behaviour rules — first one DONE (2026-12-29).** A guard can freeze an app that is opened too often, counted from usage events. Next candidate: too long without a break. Scroll speed is not in usage data. Known gap: turning off usage access in Android settings stops the counting; WellGuard then says so and shows its permission screen, but it can't block that.
+
 **Focus profiles — DONE (2026-12-13).** Multiple named ZenSchedules with an active-profile model; creating/switching/deleting/editing profiles after the first rides the 7-day delay.
 
 **Launcher icon — DONE (2026-12-13).** Adaptive minimal-mono shield icon (ink background, paper shield + check), verified on-device.

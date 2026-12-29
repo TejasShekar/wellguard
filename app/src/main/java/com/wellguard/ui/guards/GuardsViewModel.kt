@@ -49,6 +49,7 @@ class GuardsViewModel(application: Application) : AndroidViewModel(application) 
         config.packageName,
         config.useWindowMinutes,
         config.freezeWindowMinutes,
+        config.openLimit,
       )
     } catch (e: Exception) {
       onError("startCycle failed: ${e.message}")
@@ -76,11 +77,12 @@ class GuardsViewModel(application: Application) : AndroidViewModel(application) 
     appName: String,
     useMinutes: Double,
     freezeMinutes: Double,
+    openLimit: Int,
     onError: (String) -> Unit,
   ) {
     viewModelScope.launch {
       try {
-        container.appConfigs.upsert(packageName, appName, useMinutes, freezeMinutes)
+        container.appConfigs.upsert(packageName, appName, useMinutes, freezeMinutes, openLimit)
       } catch (e: Exception) {
         onError("save failed: ${e.message}")
       }

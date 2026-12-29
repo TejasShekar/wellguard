@@ -76,7 +76,7 @@ fun HomeScreen(viewModel: StatusViewModel, onOpenGuards: () -> Unit, onOpenZen: 
       val running = status.cycles.size
       CardHeader("Guards", if (running == 0) "None running" else "$running running", running > 0)
       if (running == 0) {
-        WgHint("A guard lets you use one app for some minutes, then freezes it for a while.")
+        WgHint("A guard freezes one app for a while: on a timer, or when you open it too often.")
       }
       status.cycles.sortedBy { viewModel.appName(it.packageName).lowercase() }.forEach { cycle ->
         Column {

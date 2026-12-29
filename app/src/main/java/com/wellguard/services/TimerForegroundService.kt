@@ -12,15 +12,22 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.wellguard.R
 import com.wellguard.WellGuardApp
+import com.wellguard.data.UsageStatsRepository
 import com.wellguard.policy.DevicePolicyRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Owns the use/freeze cycle for a single packageName. One service instance
@@ -48,6 +55,8 @@ class TimerForegroundService : Service() {
   private lateinit var statusReader: StatusReader
   private lateinit var devicePolicy: DevicePolicyRepository
   private var blockedMessage: String? = null
+  private val watchScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+  private var watchJob: Job? = null
   private val pendingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
   override fun onCreate() {
@@ -78,7 +87,7 @@ class TimerForegroundService : Service() {
       ACTION_START -> if (packageName != null) {
         val useMin = intent.getDoubleExtra(EXTRA_USE_MINUTES, DEFAULT_USE_MIN)
         val freezeMin = intent.getDoubleExtra(EXTRA_FREEZE_MINUTES, DEFAULT_FREEZE_MIN)
-        startCycle(packageName, useMin, freezeMin)
+        startCycle(packageName, useMin, freezeMin, intent.getIntExtra(EXTRA_OPEN_LIMIT, 0))
       }
       ACTION_STOP -> if (packageName != null) stopCycle(packageName)
       ACTION_TRANSITION -> if (packageName != null) onPhaseTransition(packageName)
@@ -105,6 +114,7 @@ class TimerForegroundService : Service() {
     refreshNotification()
     if (zenController.isActive() != zenWasOn) notifyZenChanged()
     devicePolicy.setClockLocked(hasRules())
+    watchOpens()
 
     // Let the service exit only if there is genuinely no work: no active cycles
     // AND no active Zen session. A future-armed Zen start alarm will restart us.
@@ -124,6 +134,7 @@ class TimerForegroundService : Service() {
     pendingTransitions.clear()
     pendingWarnings.values.forEach { handler.removeCallbacks(it) }
     pendingWarnings.clear()
+    watchScope.cancel()
     super.onDestroy()
   }
 
@@ -134,9 +145,11 @@ class TimerForegroundService : Service() {
 
   // ----- Cycle lifecycle -----
 
-  private fun startCycle(packageName: String, useMin: Double, freezeMin: Double) {
-    if (!CycleState.isValidWindow(useMin) || !CycleState.isValidWindow(freezeMin)) {
-      Log.e(TAG, "startCycle refused: use=$useMin freeze=$freezeMin")
+  private fun startCycle(packageName: String, useMin: Double, freezeMin: Double, openLimit: Int) {
+    if (!CycleState.isValidWindow(useMin) || !CycleState.isValidWindow(freezeMin) ||
+      openLimit !in 0..CycleState.MAX_OPENS
+    ) {
+      Log.e(TAG, "startCycle refused: use=$useMin freeze=$freezeMin opens=$openLimit")
       return
     }
     val now = System.currentTimeMillis()
@@ -144,10 +157,11 @@ class TimerForegroundService : Service() {
       packageName = packageName,
       phase = CycleState.Phase.USE,
       phaseStartedAt = now,
-      phaseEndsAt = now + (useMin * MS_PER_MINUTE).toLong(),
+      phaseEndsAt = now,
       useWindowMinutes = useMin,
       freezeWindowMinutes = freezeMin,
-    )
+      openLimit = openLimit,
+    ).entering(CycleState.Phase.USE, now)
     store.save(state)
     applyPhase(state)
     scheduleNextTransition(state)
@@ -166,6 +180,7 @@ class TimerForegroundService : Service() {
       Log.w(TAG, "transition fired for $packageName but no state")
       return
     }
+    if (current.isWatching) return // only too many opens end this phase
     val now = System.currentTimeMillis()
     if (now < current.phaseEndsAt - TRANSITION_SLOP_MS) {
       Log.i(TAG, "transition for $packageName fired early (now=$now end=${current.phaseEndsAt}); ignoring")
@@ -177,19 +192,69 @@ class TimerForegroundService : Service() {
       CycleState.Phase.FREEZE -> CycleState.Phase.USE
       CycleState.Phase.IDLE -> return
     }
-    val nextDurationMs = when (nextPhase) {
-      CycleState.Phase.USE -> (current.useWindowMinutes * MS_PER_MINUTE).toLong()
-      CycleState.Phase.FREEZE -> (current.freezeWindowMinutes * MS_PER_MINUTE).toLong()
-      CycleState.Phase.IDLE -> 0L
-    }
-    val next = current.copy(
-      phase = nextPhase,
-      phaseStartedAt = now,
-      phaseEndsAt = now + nextDurationMs,
-    )
+    enter(current.entering(nextPhase, now))
+  }
+
+  private fun enter(next: CycleState) {
     store.save(next)
     applyPhase(next)
     scheduleNextTransition(next)
+  }
+
+  // ----- Guards that count opens -----
+
+  /**
+   * Keeps one loop running while any guard counts opens, and none otherwise.
+   * Android has no "app was opened" callback for us, so we look every few seconds.
+   */
+  private fun watchOpens() {
+    if (store.allActive().none { it.isWatching }) {
+      watchJob?.cancel()
+      watchJob = null
+      OpenCounts.latest = emptyMap()
+      return
+    }
+    if (watchJob?.isActive == true) return
+    val counter = OpenCounter(UsageStatsRepository(this))
+    val power = getSystemService(PowerManager::class.java)
+    watchJob = watchScope.launch {
+      while (true) {
+        if (power.isInteractive) {
+          try {
+            checkOpens(counter)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            Log.e(TAG, "counting opens failed", e)
+          }
+        }
+        delay(WATCH_EVERY_MS)
+      }
+    }
+  }
+
+  private suspend fun checkOpens(counter: OpenCounter) {
+    val watching = store.allActive().filter { it.isWatching }
+    if (watching.isEmpty()) return
+    val before = OpenCounts.latest
+    val counts = withContext(Dispatchers.IO) { counter.look(watching, System.currentTimeMillis()) }
+    OpenCounts.latest = counts
+    watching.forEach { guard ->
+      val count = counts?.get(guard.packageName) ?: return@forEach
+      if (store.load(guard.packageName) != guard) return@forEach // changed while we counted
+      val app = statusReader.appName(guard.packageName)
+      val text = statusReader.text()
+      val now = System.currentTimeMillis()
+      if (count > guard.openLimit) {
+        val frozen = guard.entering(CycleState.Phase.FREEZE, now)
+        Log.i(TAG, "too many opens: ${guard.packageName} $count > ${guard.openLimit}")
+        enter(frozen)
+        notifyUpdate(guard.packageName.hashCode(), "$app is frozen", text.tooManyOpens(frozen, now))
+      } else if (count == guard.openLimit && count > (before?.get(guard.packageName) ?: count)) {
+        notifyUpdate(guard.packageName.hashCode(), text.lastOpenTitle(app), text.lastOpenBody(guard))
+      }
+    }
+    if (counts != before) refreshNotification()
   }
 
   /** Called on cold-start by BootReceiver. Replays all persisted active cycles. */
@@ -200,7 +265,7 @@ class TimerForegroundService : Service() {
     active.forEach { saved ->
       val state = saved.fixedForClock(now)
       if (state != saved) store.save(state)
-      if (now >= state.phaseEndsAt) {
+      if (!state.isWatching && now >= state.phaseEndsAt) {
         // We missed a transition while powered off; fast-forward.
         onPhaseTransition(state.packageName)
       } else {
@@ -508,6 +573,7 @@ class TimerForegroundService : Service() {
 
   private fun scheduleNextTransition(state: CycleState) {
     cancelScheduled(state.packageName)
+    if (state.isWatching) return // no end time; watchOpens() ends it
     val delay = (state.phaseEndsAt - System.currentTimeMillis()).coerceAtLeast(0L)
 
     // Primary: in-process Handler.
@@ -696,6 +762,7 @@ class TimerForegroundService : Service() {
     private const val UPDATE_TAG = "update"
     private const val ZEN_UPDATE_ID = 1
     private const val REMOVED_ID = 2
+    private const val WATCH_EVERY_MS = 3_000L
     private const val RETRY_MS = 15 * 60_000L
     private const val NOTIFICATION_ID = 9101
     private const val WARNING_NOTIFICATION_BASE = 9200
@@ -713,6 +780,7 @@ class TimerForegroundService : Service() {
     const val EXTRA_PACKAGE_NAME = "packageName"
     const val EXTRA_USE_MINUTES = "useMinutes"
     const val EXTRA_FREEZE_MINUTES = "freezeMinutes"
+    const val EXTRA_OPEN_LIMIT = "openLimit"
     const val EXTRA_DURATION_MINUTES = "durationMinutes"
 
     const val ACTION_START = "start"

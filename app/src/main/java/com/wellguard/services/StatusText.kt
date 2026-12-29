@@ -14,6 +14,8 @@ data class Status(
   val zenIsTest: Boolean = false,
   /** Time left to undo the first Zen schedule, or 0. */
   val undoLeftMs: Long = 0,
+  /** Opens so far, for guards that count them. Null when usage access is missing. */
+  val opens: Map<String, Int>? = emptyMap(),
 ) {
   val frozenGuards: List<CycleState>
     get() = cycles.filter { it.phase == CycleState.Phase.FREEZE && it.packageName !in notFrozen }
@@ -53,7 +55,7 @@ class StatusText(
   fun details(s: Status): List<String> = buildList {
     if (s.zenOn) add("${apps(s.zenHeld.size)} frozen by Zen.")
     s.cycles
-      .sortedBy { it.phaseEndsAt }
+      .sortedBy { if (it.isWatching) Long.MAX_VALUE else it.phaseEndsAt }
       .filter { it.packageName !in s.zenHeld || it.packageName in s.notFrozen }
       .forEach { add("${appName(it.packageName)}: ${guardState(it, s)}.") }
     if (!s.zenOn) add(nextZen(s))
@@ -75,9 +77,38 @@ class StatusText(
       pkg in s.zenHeld && !(frozenByGuard && cycle.phaseEndsAt > (s.zenEndsAt ?: 0)) ->
         if (s.zenEndsAt != null) "frozen by Zen until ${clock.at(s.zenEndsAt, s.now)}" else "frozen by Zen"
       frozenByGuard -> "frozen until $phaseEnd"
+      cycle.isWatching -> watching(cycle, s.opens)
       else -> "open, freezes $phaseEnd"
     }
   }
+
+  private fun watching(cycle: CycleState, opens: Map<String, Int>?): String {
+    if (opens == null) return "open, but opens can't be counted. Allow usage access in Android settings"
+    val count = opens[cycle.packageName] ?: 0
+    return "open, opened $count of ${cycle.openLimit} times in ${span(cycle.useWindowMinutes)}"
+  }
+
+  /** The rule of a guard, in one or two sentences. */
+  fun rule(openLimit: Int, useMinutes: Double, freezeMinutes: Double): String =
+    if (openLimit > 0) {
+      "You can open it ${times(openLimit)} in ${span(useMinutes)}. One more open freezes it for ${span(freezeMinutes)}."
+    } else {
+      "Use ${span(useMinutes)}, then frozen ${span(freezeMinutes)}, again and again."
+    }
+
+  fun lastOpenTitle(app: String) = "$app: that was your last open"
+
+  fun lastOpenBody(cycle: CycleState) =
+    "You opened it ${times(cycle.openLimit)} in ${span(cycle.useWindowMinutes)}. One more open freezes it for ${span(cycle.freezeWindowMinutes)}."
+
+  fun tooManyOpens(cycle: CycleState, now: Long) =
+    "You opened it more than ${times(cycle.openLimit)} in ${span(cycle.useWindowMinutes)}. It opens again ${clock.at(cycle.phaseEndsAt, now)}."
+
+  private fun times(count: Int) = if (count == 1) "1 time" else "$count times"
+
+  /** "30 min", "1 h", and "0.5 min" for very short test guards. */
+  private fun span(minutes: Double): String =
+    if (minutes % 1.0 == 0.0) ClockText.duration((minutes * 60_000).toLong()) else "$minutes min"
 
   /** "Every day, 4:30 PM – 5:00 PM" */
   fun window(schedule: ZenSchedule): String {

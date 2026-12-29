@@ -15,6 +15,7 @@ Phones used to be tools you picked up with intent — a call, a message, a map. 
 ## What it does
 
 - **Guards** — per-app **use → freeze** cycles. Give Instagram 10 minutes of use, then 60 minutes frozen, on repeat. During freeze the app is suspended at the OS level and simply won't open. Cycles survive reboots and Doze.
+- **Too many opens** — or let a guard count instead: open an app more than, say, 5 times in an hour, and it freezes for 30 minutes. Coming back within 30 seconds counts as the same visit.
 - **Zen mode** — a scheduled **allowlist window**. Between (say) 23:00 and 09:00, *everything* except a handful of apps you choose — calls, messages, camera — is suspended. The phone drops to "basic mode" so your morning doesn't start on a doomscroll.
 - **A way out** — ask for removal in Settings; after 7 days WellGuard frees all apps, gives up control of the phone and lets you uninstall it. While a rule is on, Android's date and time settings are locked, so moving the clock can't skip the wait.
 - **Essential apps stay reachable** — Phone, Settings and your home screen can never be frozen. Zen starts with your Clock, Messages and Maps apps allowed, and warns you if your alarm app would be frozen.

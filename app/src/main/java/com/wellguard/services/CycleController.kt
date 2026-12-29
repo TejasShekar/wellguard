@@ -12,12 +12,13 @@ class CycleController(context: Context) {
   private val appContext = context.applicationContext
   private val store = CycleStateStore(appContext)
 
-  fun startCycle(packageName: String, useMinutes: Double, freezeMinutes: Double) {
+  fun startCycle(packageName: String, useMinutes: Double, freezeMinutes: Double, openLimit: Int) {
     val intent = Intent(appContext, TimerForegroundService::class.java).apply {
       putExtra(TimerForegroundService.EXTRA_ACTION, TimerForegroundService.ACTION_START)
       putExtra(TimerForegroundService.EXTRA_PACKAGE_NAME, packageName)
       putExtra(TimerForegroundService.EXTRA_USE_MINUTES, useMinutes)
       putExtra(TimerForegroundService.EXTRA_FREEZE_MINUTES, freezeMinutes)
+      putExtra(TimerForegroundService.EXTRA_OPEN_LIMIT, openLimit)
     }
     ContextCompat.startForegroundService(appContext, intent)
   }
