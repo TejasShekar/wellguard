@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.app.admin.DevicePolicyManager
+import android.os.Build
+import android.os.UserManager
+import android.provider.Settings
 import android.util.Log
 import com.wellguard.receivers.DeviceAdminReceiver
 import kotlinx.coroutines.Dispatchers
@@ -47,8 +50,48 @@ class DevicePolicyRepository(context: Context) {
       .onFailure { Log.w(TAG, "setBlockedMessage failed: ${it.message}") }
   }
 
-  fun clearDeviceOwner() {
+  /**
+   * Rules and waiting changes use the clock, so setting the date forward would skip
+   * the 7 days. While locked, the user can't change date, time or time zone; the
+   * phone sets them itself, so nobody is stuck with a wrong clock.
+   */
+  fun setClockLocked(locked: Boolean) {
+    if (!isDeviceOwner() || locked == isClockLocked()) return
+    runCatching {
+      if (locked) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          dpm.setAutoTimeEnabled(admin, true)
+          dpm.setAutoTimeZoneEnabled(admin, true)
+        } else {
+          dpm.setGlobalSetting(admin, Settings.Global.AUTO_TIME, "1")
+          dpm.setGlobalSetting(admin, Settings.Global.AUTO_TIME_ZONE, "1")
+        }
+        dpm.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_DATE_TIME)
+      } else {
+        dpm.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_DATE_TIME)
+      }
+      Log.i(TAG, "clock locked=$locked")
+    }.onFailure { Log.e(TAG, "setClockLocked($locked) failed: ${it.message}") }
+  }
+
+  private fun isClockLocked(): Boolean =
+    runCatching { dpm.getUserRestrictions(admin).getBoolean(UserManager.DISALLOW_CONFIG_DATE_TIME) }
+      .getOrDefault(false)
+
+  /**
+   * Gives the phone back: no locks, no messages, no Device Owner. Only for a due
+   * REMOVE_APP change, and only after every app is free: later we have no right
+   * to free them any more.
+   */
+  @Suppress("DEPRECATION") // clearDeviceOwnerApp has no replacement for an app that removes itself
+  fun giveUpDeviceOwner() {
+    if (!isDeviceOwner()) return // already removed, for example with ADB
+    setClockLocked(false)
+    dpm.setShortSupportMessage(admin, null)
+    dpm.setLongSupportMessage(admin, null)
+    dpm.setOrganizationName(admin, null)
     dpm.clearDeviceOwnerApp(appContext.packageName)
+    check(!isDeviceOwner()) { "still Device Owner" }
   }
 
   suspend fun getInstalledUserApps(): List<InstalledApp> = withContext(Dispatchers.IO) {

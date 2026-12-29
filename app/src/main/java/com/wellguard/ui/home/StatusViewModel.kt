@@ -31,6 +31,11 @@ class StatusViewModel(application: Application) : AndroidViewModel(application) 
 
   val pending: StateFlow<List<PendingChange>> = container.pending.pending
 
+  fun requestRemoveApp(onError: (String) -> Unit) {
+    runCatching { container.pending.requestRemoveApp() }
+      .onFailure { onError("remove request failed: ${it.message}") }
+  }
+
   fun text(): StatusText = container.status.text()
 
   fun appName(packageName: String): String = container.status.appName(packageName)

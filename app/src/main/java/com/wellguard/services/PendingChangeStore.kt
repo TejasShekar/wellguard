@@ -13,7 +13,7 @@ data class PendingChange(
   val effectiveAt: Long,
 ) {
 
-  enum class Type { STOP_CYCLE, REMOVE_GUARD, SAVE_ZEN, CLEAR_ZEN, END_ZEN_NOW, CREATE_PROFILE, SWITCH_PROFILE, DELETE_PROFILE }
+  enum class Type { STOP_CYCLE, REMOVE_GUARD, SAVE_ZEN, CLEAR_ZEN, END_ZEN_NOW, CREATE_PROFILE, SWITCH_PROFILE, DELETE_PROFILE, REMOVE_APP }
 
   fun isDue(now: Long): Boolean = effectiveAt <= now
 
@@ -25,7 +25,8 @@ data class PendingChange(
       else -> null
     }
 
-  val isAboutZen: Boolean get() = type != Type.STOP_CYCLE && type != Type.REMOVE_GUARD
+  val isAboutZen: Boolean
+    get() = type != Type.STOP_CYCLE && type != Type.REMOVE_GUARD && type != Type.REMOVE_APP
 
   /** The Zen profile this change is about, if any. */
   val profileId: String?

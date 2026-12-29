@@ -12,7 +12,8 @@ import com.wellguard.services.TimerForegroundService
 import com.wellguard.services.ZenScheduleStore
 
 /**
- * Fires on device reboot. Restarts TimerForegroundService with ACTION_RESUME so
+ * Fires on device reboot, after an app update, and when the clock or time zone
+ * changes (all alarms are set by clock time). Restarts TimerForegroundService with ACTION_RESUME so
  * it can replay state and reschedule transitions. As Device Owner it always
  * does, even with nothing saved: apps can still be suspended with no record left
  * (failed release, damaged data, a Zen test cut off by the reboot), and resume
@@ -21,13 +22,14 @@ import com.wellguard.services.ZenScheduleStore
 class BootReceiver : BroadcastReceiver() {
 
   override fun onReceive(context: Context, intent: Intent) {
-    if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+    val event = intent.action?.substringAfterLast('.')
+    if (event !in EVENTS) return
 
     val activeCycles = CycleStateStore(context).allActive()
     val zenSchedule = ZenScheduleStore(context).load()
     val hasZen = zenSchedule != null && zenSchedule.isActive
     val hasPending = PendingChangeStore(context).all().isNotEmpty()
-    Log.i(TAG, "BOOT_COMPLETED — active cycles: ${activeCycles.size}, zen: $hasZen, pending: $hasPending")
+    Log.i(TAG, "$event — active cycles: ${activeCycles.size}, zen: $hasZen, pending: $hasPending")
     val isDeviceOwner = DevicePolicyRepository(context).isDeviceOwner()
     if (activeCycles.isEmpty() && !hasZen && !hasPending && !isDeviceOwner) return
 
@@ -39,5 +41,8 @@ class BootReceiver : BroadcastReceiver() {
     ContextCompat.startForegroundService(context, serviceIntent)
   }
 
-  private companion object { const val TAG = "WellGuardBoot" }
+  private companion object {
+    const val TAG = "WellGuardBoot"
+    val EVENTS = setOf("BOOT_COMPLETED", "MY_PACKAGE_REPLACED", "TIME_SET", "TIMEZONE_CHANGED")
+  }
 }
