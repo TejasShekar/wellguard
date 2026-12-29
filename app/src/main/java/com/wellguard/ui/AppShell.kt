@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,6 +27,8 @@ import com.wellguard.ui.gate.GateViewModel
 import com.wellguard.ui.gate.PermissionsScreen
 import com.wellguard.ui.guards.GuardsScreen
 import com.wellguard.ui.guards.GuardsViewModel
+import com.wellguard.ui.home.HomeScreen
+import com.wellguard.ui.home.StatusViewModel
 import com.wellguard.ui.zen.ZenScreen
 import com.wellguard.ui.zen.ZenViewModel
 import com.wellguard.ui.insights.InsightsScreen
@@ -34,19 +37,21 @@ import com.wellguard.ui.settings.SettingsScreen
 import com.wellguard.ui.theme.LocalWgPalette
 import com.wellguard.ui.theme.WgSpace
 
-private enum class Tab { Guards, Zen, Insights, Settings }
+private enum class Tab { Home, Guards, Zen, Insights, Settings }
 
 @Composable
-fun AppShell(gateViewModel: GateViewModel, guardsViewModel: GuardsViewModel, zenViewModel: ZenViewModel, insightsViewModel: InsightsViewModel) {
+fun AppShell(gateViewModel: GateViewModel, statusViewModel: StatusViewModel, guardsViewModel: GuardsViewModel, zenViewModel: ZenViewModel, insightsViewModel: InsightsViewModel) {
   val palette = LocalWgPalette.current
   val gate by gateViewModel.gate.collectAsState()
   var error by rememberSaveable { mutableStateOf<String?>(null) }
-  var tab by rememberSaveable { mutableStateOf(Tab.Guards) }
+  var tab by rememberSaveable { mutableStateOf(Tab.Home) }
 
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .background(palette.bg),
+      .background(palette.bg)
+      // Android 15+ draws apps behind the system bars; on older versions this adds nothing.
+      .systemBarsPadding(),
   ) {
     Box(modifier = Modifier.weight(1f)) {
       when {
@@ -58,8 +63,13 @@ fun AppShell(gateViewModel: GateViewModel, guardsViewModel: GuardsViewModel, zen
         }
         gate?.allGranted == false -> PermissionsScreen(gate!!, gateViewModel)
         else -> when (tab) {
-          Tab.Guards -> GuardsScreen(viewModel = guardsViewModel, onError = { error = it })
-          Tab.Zen -> ZenScreen(viewModel = zenViewModel, onError = { error = it })
+          Tab.Home -> HomeScreen(
+            viewModel = statusViewModel,
+            onOpenGuards = { tab = Tab.Guards },
+            onOpenZen = { tab = Tab.Zen },
+          )
+          Tab.Guards -> GuardsScreen(viewModel = guardsViewModel, statusViewModel = statusViewModel, onError = { error = it })
+          Tab.Zen -> ZenScreen(viewModel = zenViewModel, statusViewModel = statusViewModel, onError = { error = it })
           Tab.Insights -> InsightsScreen(
             viewModel = insightsViewModel,
             onOpenUsageSettings = { gateViewModel.openUsageSettings() },

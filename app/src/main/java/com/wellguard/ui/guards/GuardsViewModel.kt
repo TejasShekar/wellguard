@@ -21,8 +21,6 @@ class GuardsViewModel(application: Application) : AndroidViewModel(application) 
   val configs: StateFlow<List<AppConfig>> = container.appConfigs.observeConfigs()
     .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-  val runningPackages: StateFlow<Set<String>> = container.cycleController.runningPackages
-
   val pending: StateFlow<List<PendingChange>> = container.pending.pending
 
   private val _apps = MutableStateFlow<List<InstalledApp>>(emptyList())

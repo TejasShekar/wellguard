@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar icons use only the shape, so the check mark is cut out of the shield. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="66"
+    android:viewportHeight="66">
+    <group
+        android:translateX="-21"
+        android:translateY="-24.5">
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M54,26 L80,35 L80,56 C80,71 69,82 54,89 C39,82 28,71 28,56 L28,35 Z M38,57 L51,71 L72,46 L66,41 L51,59 L45,50 Z" />
+    </group>
+</vector>

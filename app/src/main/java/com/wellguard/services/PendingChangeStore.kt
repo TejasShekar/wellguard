@@ -17,6 +17,29 @@ data class PendingChange(
 
   fun isDue(now: Long): Boolean = effectiveAt <= now
 
+  /** The full profile carried by SAVE_ZEN and CREATE_PROFILE. */
+  val profileFromPayload: ZenSchedule?
+    get() = when (type) {
+      Type.SAVE_ZEN, Type.CREATE_PROFILE ->
+        payload?.let { runCatching { ZenSchedule.fromJson(it) }.getOrNull() }
+      else -> null
+    }
+
+  /** The Zen profile this change is about, if any. */
+  val profileId: String?
+    get() = when (type) {
+      Type.SWITCH_PROFILE, Type.DELETE_PROFILE -> payload
+      else -> profileFromPayload?.id
+    }
+
+  /**
+   * Is this the same request as [other], made again? Changes to two different
+   * profiles are two requests. Only one switch can wait, so the last one wins.
+   */
+  fun replaces(other: PendingChange): Boolean =
+    type == other.type && packageName == other.packageName &&
+      (type == Type.SWITCH_PROFILE || profileId == other.profileId)
+
   fun toJson(): String = JSONObject().apply {
     put("id", id)
     put("type", type.name)
@@ -48,7 +71,7 @@ class PendingChangeStore(context: Context) {
 
   fun save(change: PendingChange) {
     all()
-      .filter { it.type == change.type && it.packageName == change.packageName }
+      .filter { change.replaces(it) }
       .forEach { remove(it.id) }
     prefs.edit().putString(key(change.id), change.toJson()).apply()
   }
