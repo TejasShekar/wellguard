@@ -46,8 +46,10 @@ class CycleStateStore(context: Context) {
     prefs.edit().putString(key(state.packageName), state.toJson()).apply()
   }
 
+  /** Null if there is no cycle or its record is damaged; one bad record must not crash enforcement. */
   fun load(packageName: String): CycleState? =
-    prefs.getString(key(packageName), null)?.let(CycleState::fromJson)
+    prefs.getString(key(packageName), null)
+      ?.let { runCatching { CycleState.fromJson(it) }.getOrNull() }
 
   fun clear(packageName: String) {
     prefs.edit().remove(key(packageName)).apply()
@@ -59,6 +61,10 @@ class CycleStateStore(context: Context) {
       .filter { it.key.startsWith(KEY_PREFIX) && it.value is String }
       .mapNotNull { runCatching { CycleState.fromJson(it.value as String) }.getOrNull() }
       .filter { it.phase != CycleState.Phase.IDLE }
+
+  /** Apps whose cycle wants them suspended right now. */
+  fun frozenPackages(): Set<String> =
+    allActive().filter { it.phase == CycleState.Phase.FREEZE }.map { it.packageName }.toSet()
 
   fun addChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
     prefs.registerOnSharedPreferenceChangeListener(listener)

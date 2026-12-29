@@ -5,8 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.app.admin.DevicePolicyManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -15,7 +13,6 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.wellguard.R
-import com.wellguard.receivers.DeviceAdminReceiver
 import com.wellguard.WellGuardApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,9 +40,8 @@ class TimerForegroundService : Service() {
   private val pendingWarnings = mutableMapOf<String, Runnable>()
 
   private lateinit var store: CycleStateStore
-  private lateinit var dpm: DevicePolicyManager
+  private lateinit var suspender: PackageSuspender
   private lateinit var alarmManager: AlarmManager
-  private lateinit var adminComponent: ComponentName
   private lateinit var zenController: ZenController
   private lateinit var zenScheduleStore: ZenScheduleStore
   private lateinit var pendingStore: PendingChangeStore
@@ -54,9 +50,8 @@ class TimerForegroundService : Service() {
   override fun onCreate() {
     super.onCreate()
     store = CycleStateStore(this)
-    dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+    suspender = PackageSuspender(this)
     alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-    adminComponent = ComponentName(this, DeviceAdminReceiver::class.java)
     zenController = ZenController(this)
     zenScheduleStore = ZenScheduleStore(this)
     pendingStore = PendingChangeStore(this)
@@ -85,10 +80,11 @@ class TimerForegroundService : Service() {
         resumeAllFromStore()
         zenArm()
         pendingOnResume()
+        zenController.releaseOrphans()
       }
       ACTION_ZEN_ARM -> zenArm()
       ACTION_ZEN_START -> zenStart()
-      ACTION_ZEN_END -> zenEnd()
+      ACTION_ZEN_END -> zenSessionEnded()
       ACTION_ZEN_START_NOW ->
         zenStartNow(
           intent?.getDoubleExtra(EXTRA_DURATION_MINUTES, DEFAULT_ZEN_NOW_MIN)
@@ -140,9 +136,9 @@ class TimerForegroundService : Service() {
 
   private fun stopCycle(packageName: String) {
     cancelScheduled(packageName)
-    // Always unsuspend on stop so the user isn't left with a frozen app.
-    runCatching { dpm.setPackagesSuspended(adminComponent, arrayOf(packageName), false) }
-      .onFailure { Log.w(TAG, "stopCycle: unsuspend failed: ${it.message}") }
+    // Release the app so the user isn't left with it frozen, unless Zen holds it;
+    // then Zen releases it. A refused release is retried by releaseOrphans().
+    applySuspension(packageName, frozenByCycle = false)
     store.clear(packageName)
   }
 
@@ -234,8 +230,14 @@ class TimerForegroundService : Service() {
     armZenStart(ZenTime.nextStartMillis(schedule, now))
   }
 
-  /** Window-end alarm fired, or AP/manual early-exit. Disengage + arm next start. */
-  private fun zenEnd() {
+  /**
+   * A session's end alarm fired. Re-check the schedule instead of just ending:
+   * a test session can end while a real window is open, and then Zen must stay on.
+   */
+  private fun zenSessionEnded() = zenArm()
+
+  /** A due END_ZEN_NOW change: end Zen even inside its window, and arm the next start. */
+  private fun endZenEarly() {
     zenController.disengage()
     val schedule = zenScheduleStore.load()
     if (schedule != null && schedule.isActive) {
@@ -251,6 +253,10 @@ class TimerForegroundService : Service() {
     }
     val now = System.currentTimeMillis()
     val ends = now + (durationMinutes * MS_PER_MINUTE).toLong()
+    if (!SuspensionPlan.testMayStart(zenController.sessionEndsAt(), ends)) {
+      Log.i(TAG, "zenStartNow: a longer session is active; ignoring")
+      return
+    }
     zenController.engage(schedule, ends)
     armZenEnd(ends)
   }
@@ -378,7 +384,7 @@ class TimerForegroundService : Service() {
         zenScheduleStore.clear()
         zenArm()
       }
-      PendingChange.Type.END_ZEN_NOW -> zenEnd()
+      PendingChange.Type.END_ZEN_NOW -> endZenEarly()
       PendingChange.Type.CREATE_PROFILE -> {
         val payload = change.payload
         if (payload != null) {
@@ -407,13 +413,16 @@ class TimerForegroundService : Service() {
 
   // ----- Side effects -----
 
-  private fun applyPhase(state: CycleState) {
-    val suspended = state.phase == CycleState.Phase.FREEZE
-    runCatching {
-      dpm.setPackagesSuspended(adminComponent, arrayOf(state.packageName), suspended)
-    }.onFailure {
-      Log.e(TAG, "applyPhase failed for ${state.packageName}: ${it.message}")
-    }
+  private fun applyPhase(state: CycleState) =
+    applySuspension(state.packageName, frozenByCycle = state.phase == CycleState.Phase.FREEZE)
+
+  private fun applySuspension(packageName: String, frozenByCycle: Boolean) {
+    val suspend = SuspensionPlan.shouldSuspend(
+      packageName,
+      frozenByCycles = if (frozenByCycle) setOf(packageName) else emptySet(),
+      heldByZen = zenController.heldPackages(),
+    )
+    suspender.setSuspended(listOf(packageName), suspend)
   }
 
   // ----- Scheduling -----
@@ -533,7 +542,13 @@ class TimerForegroundService : Service() {
   private fun refreshNotification() {
     val active = store.allActive()
     val zenActive = zenController.isActive()
+    // Ask the system, so we never claim a freeze that did not happen.
+    val notFrozen = active.count {
+      it.phase == CycleState.Phase.FREEZE && !suspender.isSuspended(it.packageName)
+    }
     val body = when {
+      notFrozen > 0 && active.size == 1 -> "${active.first().packageName} · could not be frozen"
+      notFrozen > 0 -> "${active.size} cycles · $notFrozen could not be frozen"
       zenActive && active.isEmpty() -> "Zen mode active"
       zenActive -> "Zen active · ${active.size} cycle(s)"
       active.isEmpty() -> "Idle"

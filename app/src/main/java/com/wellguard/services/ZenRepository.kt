@@ -75,15 +75,15 @@ class ZenRepository(context: Context) {
     sendServiceAction(TimerForegroundService.ACTION_ZEN_ARM)
   }
 
-  fun startZenNow(durationMinutes: Double) {
+  /** Returns false, and does nothing, if a session that ends later is already on. */
+  fun startZenNow(durationMinutes: Double): Boolean {
+    val testEndsAt = System.currentTimeMillis() + (durationMinutes * 60_000).toLong()
+    if (!SuspensionPlan.testMayStart(stateStore.load()?.sessionEndsAt, testEndsAt)) return false
     val intent = serviceIntent(TimerForegroundService.ACTION_ZEN_START_NOW).apply {
       putExtra(TimerForegroundService.EXTRA_DURATION_MINUTES, durationMinutes)
     }
     ContextCompat.startForegroundService(appContext, intent)
-  }
-
-  fun endZenNow() {
-    sendServiceAction(TimerForegroundService.ACTION_ZEN_END)
+    return true
   }
 
   fun defaultBrowserPackage(): String? = ZenController(appContext).resolveDefaultBrowser()

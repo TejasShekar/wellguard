@@ -1,11 +1,9 @@
 package com.wellguard.policy
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.app.admin.DevicePolicyManager
-import com.wellguard.receivers.DeviceAdminReceiver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -19,9 +17,6 @@ class DevicePolicyRepository(context: Context) {
 
   private val appContext = context.applicationContext
 
-  private val adminComponent: ComponentName
-    get() = ComponentName(appContext, DeviceAdminReceiver::class.java)
-
   private val dpm: DevicePolicyManager
     get() = appContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
 
@@ -29,11 +24,6 @@ class DevicePolicyRepository(context: Context) {
 
   fun clearDeviceOwner() {
     dpm.clearDeviceOwnerApp(appContext.packageName)
-  }
-
-  fun setPackagesSuspended(packageNames: List<String>, suspended: Boolean): List<String> {
-    val failed = dpm.setPackagesSuspended(adminComponent, packageNames.toTypedArray(), suspended)
-    return failed?.toList() ?: emptyList()
   }
 
   suspend fun getInstalledUserApps(): List<InstalledApp> = withContext(Dispatchers.IO) {

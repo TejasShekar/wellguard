@@ -69,7 +69,9 @@ class ZenViewModel(application: Application) : AndroidViewModel(application) {
       return
     }
     try {
-      container.zen.startZenNow(1.0)
+      if (!container.zen.startZenNow(1.0)) {
+        onError("Zen is already on, so the test was skipped")
+      }
     } catch (e: Exception) {
       onError("start Zen now failed: ${e.message}")
     }

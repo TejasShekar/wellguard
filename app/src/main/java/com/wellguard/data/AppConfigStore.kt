@@ -1,6 +1,7 @@
 package com.wellguard.data
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
@@ -41,6 +42,14 @@ data class AppConfig(
       createdAt = obj.getLong("createdAt"),
       updatedAt = obj.getLong("updatedAt"),
     )
+
+    /** Reads each entry on its own, so one damaged entry cannot hide (and later erase) the others. */
+    fun listFromJson(raw: String, onDamaged: (Throwable) -> Unit = {}): List<AppConfig> {
+      val arr = runCatching { JSONArray(raw) }.onFailure(onDamaged).getOrNull() ?: return emptyList()
+      return (0 until arr.length()).mapNotNull { i ->
+        runCatching { fromJsonObject(arr.getJSONObject(i)) }.onFailure(onDamaged).getOrNull()
+      }
+    }
   }
 }
 
@@ -89,15 +98,16 @@ class AppConfigStore(context: Context) {
 
   private fun readConfigs(prefs: Preferences): List<AppConfig> {
     val raw = prefs[key] ?: return emptyList()
-    return runCatching {
-      val arr = JSONArray(raw)
-      (0 until arr.length()).map { AppConfig.fromJsonObject(arr.getJSONObject(it)) }
-    }.getOrDefault(emptyList())
+    return AppConfig.listFromJson(raw) { Log.e(TAG, "damaged guard config skipped: ${it.message}") }
   }
 
   private fun writeConfigs(prefs: MutablePreferences, configs: List<AppConfig>) {
     val arr = JSONArray()
     configs.forEach { arr.put(it.toJsonObject()) }
     prefs[key] = arr.toString()
+  }
+
+  private companion object {
+    const val TAG = "WellGuardConfig"
   }
 }
