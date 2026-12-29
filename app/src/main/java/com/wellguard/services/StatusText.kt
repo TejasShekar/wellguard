@@ -90,6 +90,8 @@ class StatusText(
   /** Shown by Android when a frozen app is tapped. It is one text for all apps, 200 characters at most. */
   fun blocked(s: Status): String {
     val frozen = s.frozenGuards
+    // Nothing is frozen, so the only thing we block is the clock.
+    if (!s.zenOn && frozen.isEmpty()) return "WellGuard locks the clock while you have a rule or a waiting change."
     return "WellGuard froze this app. " + when {
       s.zenOn && s.zenEndsAt != null && frozen.isEmpty() ->
         "Zen is on until ${clock.at(s.zenEndsAt, s.now)}."
@@ -112,6 +114,7 @@ class StatusText(
       PendingChange.Type.CREATE_PROFILE -> "Add Zen profile$named"
       PendingChange.Type.SWITCH_PROFILE -> "Switch to Zen profile$named"
       PendingChange.Type.DELETE_PROFILE -> "Delete Zen profile$named"
+      PendingChange.Type.REMOVE_APP -> "Remove WellGuard"
     }
   }
 

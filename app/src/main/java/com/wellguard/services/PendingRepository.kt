@@ -57,6 +57,10 @@ class PendingRepository(context: Context) {
     enqueue(PendingChange.Type.DELETE_PROFILE, null, profileId)
   }
 
+  fun requestRemoveApp() {
+    enqueue(PendingChange.Type.REMOVE_APP, null, null)
+  }
+
   fun pendingFor(type: PendingChange.Type, packageName: String?): PendingChange? =
     _pending.value.firstOrNull { it.type == type && it.packageName == packageName }
 

@@ -75,6 +75,8 @@ fun AppShell(gateViewModel: GateViewModel, statusViewModel: StatusViewModel, gua
             onOpenUsageSettings = { gateViewModel.openUsageSettings() },
           )
           Tab.Settings -> SettingsScreen(
+            statusViewModel = statusViewModel,
+            onError = { error = it },
             onRefresh = { gateViewModel.refresh() },
             onOpenDontKillMyApp = { gateViewModel.openDontKillMyApp() },
           )

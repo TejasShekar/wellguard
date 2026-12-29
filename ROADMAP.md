@@ -57,7 +57,7 @@ Cycle engine, Zen + focus profiles, delayed changes (queue path), insights, perm
 
 ### Immediate next step
 
-Land the hardening block in §7 (monotonic-clock pendings, `REMOVE_APP`, essential-apps interlock, consent screen), then cut the first properly signed alpha to contributor OEM testers.
+Land the rest of the hardening block in §7 (essential-apps interlock, consent screen, monotonic-clock pendings), then cut the first properly signed alpha to contributor OEM testers.
 
 ---
 
@@ -150,7 +150,7 @@ Proposal: a maintainer-held "ultimate key" (e.g. TOTP-style shared secret) able 
 - **Trust contradiction.** A commitment device whose core promise is "your future self can't undo this" cannot quietly embed "and the maintainer can undo it for anyone who asks nicely." Forks also can't hold the key, fragmenting behaviour.
 - **No unique capability.** The delay floor already guarantees eventual access with nobody's permission; the creator key would only add *speed*, at total-trust cost.
 
-If support pain ever demands a break-glass lane, revisit only in this shape: opt-in at setup (default off), per-install signed token, Device-Owner-removal action only, short expiry, app-side permanent-visible log entry when used. Until then: **no master key, and no instant in-app removal** (an instant Remove button was built and reverted the same day — it converts the commitment device back into a suggestion). Removal is deliberate friction: queued delayed removal (planned `REMOVE_APP`), Settings Device Owner removal, ADB, or factory reset.
+If support pain ever demands a break-glass lane, revisit only in this shape: opt-in at setup (default off), per-install signed token, Device-Owner-removal action only, short expiry, app-side permanent-visible log entry when used. Until then: **no master key, and no instant in-app removal** (an instant Remove button was built and reverted the same day — it converts the commitment device back into a suggestion). Removal is deliberate friction: queued delayed removal (`REMOVE_APP`), Settings Device Owner removal, ADB, or factory reset.
 
 ---
 
@@ -219,6 +219,8 @@ component name, and the ADB command in every doc. Not worth it. Users never see 
 - **"This device belongs to your organization" can't be removed** on a Device Owner phone, only named: `setOrganizationName("you (WellGuard)")`. The "contact your IT admin" text is replaced with `setShortSupportMessage`; it is one text for all apps, so it only gives a time when that time is true for every frozen app.
 - **Android keeps apps suspended when the Device Owner app crashes.** If WellGuard crashed at every start, nothing would ever free them. `LockoutFailsafe` therefore runs first in `Application.onCreate`.
 - **The same start and end time was a 24 h window that restarted itself for ever**, and the first save works at once while the fix waits 7 days. Windows are now limited to 16 h and the first save has a 10-minute undo.
+- **An app update stopped guards and Zen until the next reboot or tap**, because Android ends our service then. `BootReceiver` now also listens for `MY_PACKAGE_REPLACED`, `TIME_SET` and `TIMEZONE_CHANGED`.
+- **The clock lock has a price:** without a mobile network or location, Android may not find the new time zone while travelling, and the user can't set it by hand until no rule is on.
 - **Git identity.** The global `~/.gitconfig` is a work identity; the personal one only
   auto-loads for paths under `~/Personal/`. This repo sits outside that, so early commits
   were authored with the wrong email and needed a history rewrite. **If this repo ever moves
@@ -267,13 +269,13 @@ Operating law: **tightening is instant; loosening takes time. Nobody else decide
 | Scenario | Covered by |
 |---|---|
 | Impulse stop/remove/edit in the moment | 7-day non-cancellable pendings + ongoing notification (shipped) |
-| Clock manipulation to force-apply pendings | **Planned hardening:** monotonic elapsed-time accumulation across boots + wall-jump detection (current wall-clock compare is a known hole) |
+| Clock manipulation to force-apply pendings | Date, time and time zone settings are locked while a rule is on or a change waits, and the phone sets them itself (shipped). **Still planned:** monotonic elapsed-time accumulation as a second layer |
 | Legitimate schedule change | Automatic application at effectiveAt (exact alarm + boot re-check) |
 | Reboot during freeze/use | DPM state persists; BootReceiver resume at first unlock fast-forwards (validated) |
 | Misconfigured Zen suspends launcher/dialer | **Planned interlock:** default launcher + default dialer + emergency always allowlisted regardless of user config (DPM already refuses SystemUI/emergency, and on Android 11 the default launcher and dialer; WellGuard refuses Settings) |
 | App crashes at every start while apps are frozen | `LockoutFailsafe` runs before all other code and frees whatever is over (checked with a build that always crashes) |
 | Mistake in the first Zen schedule | 10-minute undo, 16 h daily limit, warning before saving (shipped) |
-| App malfunction traps user | Bounded sessions (concrete ends), unlock-gated resume, queued REMOVE_APP (planned), Settings/ADB/factory-reset exits documented at consent |
+| App malfunction traps user | Bounded sessions (concrete ends), unlock-gated resume, queued REMOVE_APP (shipped), Settings/ADB/factory-reset exits documented at consent |
 | AP unavailable/compromised | TOTP (if built) is acceleration only; delay floor needs no second person |
 | Maintainer impersonation / key compromise | No master key exists (§2) |
 | OEM kills service (OnePlus/Xiaomi/Samsung) | START_STICKY + exact-alarm watchdog; **untested on stock OEM skins — scheduled alpha-cycle testing** |
@@ -282,7 +284,7 @@ Operating law: **tightening is instant; loosening takes time. Nobody else decide
 ### Hardening backlog (next build block, in order)
 
 1. **Monotonic pendings:** effectiveAt from accumulated elapsed time (survives reboot via boot-segment carry-over in prefs; wall-clock jumps beyond a small skew don't count as progress). Unit tests: jump-forward, jump-back, reboot segments.
-2. **`REMOVE_APP` pending:** request removal → 7 days → service clears Device Owner + opens uninstaller (user confirms in system dialog). Same notification/arming as other pendings.
+2. **`REMOVE_APP` pending — DONE (2026-12-29).** Request removal → 7 days → service clears Device Owner + opens uninstaller (user confirms in system dialog). Same notification/arming as other pendings.
 3. **Essential-apps interlock:** Zen engage always adds default launcher, default dialer (and keeps own package) to the allowlist; Guards picker warns/blocks guarding them.
 4. **Consent screen:** before Device Owner setup, plain-language tradeoff + every exit (queued removal, Settings per-OEM steps, ADB command, factory reset) + acknowledgement persisted.
 5. **Live due-apply soak:** leave a real pending (e.g. REMOVE_GUARD on a spare profile) to fire naturally after 7 days; verify apply + notification clear on device.

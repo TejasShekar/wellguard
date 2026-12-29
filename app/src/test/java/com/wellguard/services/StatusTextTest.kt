@@ -132,6 +132,7 @@ class StatusTextTest {
 
   @Test
   fun changesAreNamed() {
+    assertEquals("Remove WellGuard", text.describe(change(PendingChange.Type.REMOVE_APP)))
     assertEquals("Remove the Chrome guard", text.describe(change(PendingChange.Type.REMOVE_GUARD, pkg = "chrome")))
     assertEquals("Delete Zen profile \"Work\"", text.describe(change(PendingChange.Type.DELETE_PROFILE, payload = "p2")))
     assertEquals("Switch to Zen profile", text.describe(change(PendingChange.Type.SWITCH_PROFILE, payload = "gone")))

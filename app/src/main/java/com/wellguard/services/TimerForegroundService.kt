@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -98,11 +99,12 @@ class TimerForegroundService : Service() {
       ACTION_ZEN_STOP_TEST -> if (zenController.isTest()) zenArm() // a real window stays on
       ACTION_ZEN_UNDO_FIRST -> undoFirstZenSave()
       ACTION_PENDING_APPLY -> applyDuePending()
-      ACTION_PENDING_ARM -> armPendingAlarm()
+      ACTION_PENDING_ARM -> pendingOnResume()
     }
 
     refreshNotification()
     if (zenController.isActive() != zenWasOn) notifyZenChanged()
+    devicePolicy.setClockLocked(hasRules())
 
     // Let the service exit only if there is genuinely no work: no active cycles
     // AND no active Zen session. A future-armed Zen start alarm will restart us.
@@ -124,6 +126,11 @@ class TimerForegroundService : Service() {
     pendingWarnings.clear()
     super.onDestroy()
   }
+
+  /** Is anything on, or waiting, that a changed clock could weaken? */
+  private fun hasRules(): Boolean =
+    store.allActive().isNotEmpty() || zenController.isActive() ||
+      zenScheduleStore.load()?.isActive == true || pendingStore.all().isNotEmpty()
 
   // ----- Cycle lifecycle -----
 
@@ -345,7 +352,9 @@ class TimerForegroundService : Service() {
       Log.i(TAG, "pending: no queued changes")
       return
     }
-    scheduleExactAlarm(next, pi)
+    // Still here after its time means it failed (only REMOVE_APP is kept then): try again later.
+    val now = System.currentTimeMillis()
+    scheduleExactAlarm(if (next <= now) now + RETRY_MS else next, pi)
     Log.i(TAG, "pending: armed for $next (${pendingStore.all().size} queued)")
   }
 
@@ -368,7 +377,8 @@ class TimerForegroundService : Service() {
       armPendingAlarm()
       return
     }
-    due.forEach { change ->
+    val (removal, changes) = due.partition { it.type == PendingChange.Type.REMOVE_APP }
+    changes.forEach { change ->
       val what = statusReader.text().describe(change) // before applying: it may delete the name
       runCatching { applyPending(change) }
         .onSuccess { notifyUpdate(change.id.hashCode(), "Your change is done", what) }
@@ -379,6 +389,7 @@ class TimerForegroundService : Service() {
       pendingStore.remove(change.id)
       Log.i(TAG, "pending applied ${change.type} pkg=${change.packageName}")
     }
+    if (removal.isNotEmpty()) removeWellGuard()
     val remaining = pendingStore.all()
     if (remaining.isEmpty()) {
       PendingNotifier.cancel(this)
@@ -388,6 +399,38 @@ class TimerForegroundService : Service() {
       armPendingAlarm()
     }
     refreshNotification()
+  }
+
+  /**
+   * A due REMOVE_APP change. Order matters: once we are not Device Owner we can't
+   * free apps any more, so free everything and check it first. If something is
+   * still frozen, or Android refuses, the change stays and is tried again.
+   */
+  private fun removeWellGuard() {
+    val cycles = store.allActive().map { it.packageName }
+    val touched = (cycles + zenController.heldPackages() + suspender.launchablePackages()).toSet()
+    runCatching {
+      cycles.forEach { stopCycle(it) }
+      zenScheduleStore.clear()
+      zenArm()
+      suspender.setSuspended(touched.filter(suspender::isSuspended), false)
+      val stuck = touched.filter(suspender::isSuspended)
+      check(stuck.isEmpty()) { "still frozen: $stuck" }
+      devicePolicy.giveUpDeviceOwner()
+    }.onSuccess {
+      Log.i(TAG, "WellGuard gave up Device Owner")
+      pendingStore.all().forEach { pendingStore.remove(it.id) }
+      val uninstall = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", packageName, null))
+      notifyUpdate(
+        REMOVED_ID,
+        "WellGuard is off",
+        "All your apps are free. Tap here to uninstall WellGuard.",
+        onTap = PendingIntent.getActivity(this, REMOVED_ID, uninstall, PendingIntent.FLAG_IMMUTABLE),
+      )
+    }.onFailure {
+      Log.e(TAG, "remove failed: ${it.message}")
+      notifyUpdate(REMOVED_ID, "WellGuard could not be removed yet", "It tries again in 15 minutes.")
+    }
   }
 
   private fun applyPending(change: PendingChange) {
@@ -443,6 +486,7 @@ class TimerForegroundService : Service() {
           }
         }
       }
+      PendingChange.Type.REMOVE_APP -> error("handled by removeWellGuard")
     }
   }
 
@@ -625,12 +669,18 @@ class TimerForegroundService : Service() {
     }
   }
 
-  private fun notifyUpdate(id: Int, title: String, body: String, timeoutMs: Long = 0L) {
+  private fun notifyUpdate(
+    id: Int,
+    title: String,
+    body: String,
+    timeoutMs: Long = 0L,
+    onTap: PendingIntent = PendingNotifier.openApp(this),
+  ) {
     val notification = NotificationCompat.Builder(this, UPDATE_CHANNEL_ID)
       .setContentTitle(title)
       .setContentText(body)
       .setSmallIcon(R.drawable.ic_stat_wellguard)
-      .setContentIntent(PendingNotifier.openApp(this))
+      .setContentIntent(onTap)
       .setAutoCancel(true)
       .setTimeoutAfter(timeoutMs)
       .build()
@@ -645,6 +695,8 @@ class TimerForegroundService : Service() {
     private const val UPDATE_CHANNEL_ID = "wellguard_updates"
     private const val UPDATE_TAG = "update"
     private const val ZEN_UPDATE_ID = 1
+    private const val REMOVED_ID = 2
+    private const val RETRY_MS = 15 * 60_000L
     private const val NOTIFICATION_ID = 9101
     private const val WARNING_NOTIFICATION_BASE = 9200
     private const val MS_PER_MINUTE = 60_000L

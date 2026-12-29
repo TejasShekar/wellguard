@@ -117,4 +117,15 @@ class PendingChangeTest {
   fun delayIsSevenDays() {
     assertEquals(604800000L, PendingRepository.DELAY_MS)
   }
+
+  @Test
+  fun undoingZenKeepsARemovalRequest() {
+    val zen = PendingChange.Type.entries.filter { change(it).isAboutZen }
+    assertEquals(
+      PendingChange.Type.entries - setOf(
+        PendingChange.Type.STOP_CYCLE, PendingChange.Type.REMOVE_GUARD, PendingChange.Type.REMOVE_APP,
+      ),
+      zen,
+    )
+  }
 }
