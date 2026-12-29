@@ -50,6 +50,15 @@ object SuspensionPlan {
   ): Set<String> =
     suspended.filterNotTo(LinkedHashSet()) { shouldSuspend(it, frozenByCycles, heldByZen) }
 
+  /**
+   * Is a session or freeze over? Also true when it ends later than it ever could,
+   * which happens if the clock was wrong at the start and was corrected since.
+   */
+  fun isOver(endsAt: Long, maxLengthMs: Long, now: Long): Boolean =
+    endsAt <= now || endsAt - now > maxLengthMs + CLOCK_SLOP_MS
+
+  private const val CLOCK_SLOP_MS = 60_000L
+
   /** A test start may only lengthen Zen: it must never replace a session that ends later. */
   fun testMayStart(liveSessionEndsAt: Long?, testEndsAt: Long): Boolean =
     liveSessionEndsAt == null || liveSessionEndsAt < testEndsAt

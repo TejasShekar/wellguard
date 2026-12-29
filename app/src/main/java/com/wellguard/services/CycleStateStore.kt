@@ -14,6 +14,17 @@ data class CycleState(
 ) {
   enum class Phase { USE, FREEZE, IDLE }
 
+  val freezeMs: Long get() = (freezeWindowMinutes * 60_000).toLong()
+
+  /**
+   * A phase can't have more time left than its full length. If it does, the clock
+   * was moved back, and without this the app would stay frozen until the old date.
+   */
+  fun fixedForClock(now: Long): CycleState {
+    val length = if (phase == Phase.FREEZE) freezeMs else (useWindowMinutes * 60_000).toLong()
+    return if (phaseEndsAt - now > length) copy(phaseStartedAt = now, phaseEndsAt = now + length) else this
+  }
+
   fun toJson(): String = JSONObject().apply {
     put("packageName", packageName)
     put("phase", phase.name)
@@ -24,6 +35,12 @@ data class CycleState(
   }.toString()
 
   companion object {
+    /** Longest use or freeze time. More would be a typing mistake that locks an app for days. */
+    const val MAX_WINDOW_MINUTES = 24 * 60.0
+
+    fun isValidWindow(minutes: Double?): Boolean =
+      minutes != null && minutes > 0 && minutes <= MAX_WINDOW_MINUTES
+
     fun fromJson(raw: String): CycleState {
       val obj = JSONObject(raw)
       return CycleState(

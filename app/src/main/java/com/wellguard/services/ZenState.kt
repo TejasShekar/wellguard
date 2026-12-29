@@ -15,11 +15,14 @@ data class ZenState(
   val sessionStartedAt: Long,
   val sessionEndsAt: Long,
   val suspendedByZen: List<String>,
+  /** A 1-minute test, which the user may stop. A real session can't be stopped. */
+  val isTest: Boolean = false,
 ) {
   fun toJson(): String = JSONObject().apply {
     put("sessionStartedAt", sessionStartedAt)
     put("sessionEndsAt", sessionEndsAt)
     put("suspendedByZen", JSONArray(suspendedByZen))
+    put("isTest", isTest)
   }.toString()
 
   companion object {
@@ -30,6 +33,7 @@ data class ZenState(
         sessionStartedAt = o.getLong("sessionStartedAt"),
         sessionEndsAt = o.getLong("sessionEndsAt"),
         suspendedByZen = (0 until arr.length()).map { arr.getString(it) },
+        isTest = o.optBoolean("isTest", false),
       )
     }
   }

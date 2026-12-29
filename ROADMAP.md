@@ -217,6 +217,8 @@ component name, and the ADB command in every doc. Not worth it. Users never see 
 - **Android 11 does let Device Owner suspend Settings, and that breaks frozen-app taps after a reboot.** `com.android.settings/.FallbackHome` is the temporary home during boot; when suspended, `ActionDisabledByAdminDialog` lands in the home task, and later taps on frozen apps show the last used app with no dialog. `PackageSuspender` now never suspends Settings.
 - **"End now" was removed from the Zen screen.** Behind the 7-day delay it could never end the current session; it would have ended whichever session was on 7 days later. Zen can't be ended early. Old queued `END_ZEN_NOW` changes still apply.
 - **"This device belongs to your organization" can't be removed** on a Device Owner phone, only named: `setOrganizationName("you (WellGuard)")`. The "contact your IT admin" text is replaced with `setShortSupportMessage`; it is one text for all apps, so it only gives a time when that time is true for every frozen app.
+- **Android keeps apps suspended when the Device Owner app crashes.** If WellGuard crashed at every start, nothing would ever free them. `LockoutFailsafe` therefore runs first in `Application.onCreate`.
+- **The same start and end time was a 24 h window that restarted itself for ever**, and the first save works at once while the fix waits 7 days. Windows are now limited to 16 h and the first save has a 10-minute undo.
 - **Git identity.** The global `~/.gitconfig` is a work identity; the personal one only
   auto-loads for paths under `~/Personal/`. This repo sits outside that, so early commits
   were authored with the wrong email and needed a history rewrite. **If this repo ever moves
@@ -269,6 +271,8 @@ Operating law: **tightening is instant; loosening takes time. Nobody else decide
 | Legitimate schedule change | Automatic application at effectiveAt (exact alarm + boot re-check) |
 | Reboot during freeze/use | DPM state persists; BootReceiver resume at first unlock fast-forwards (validated) |
 | Misconfigured Zen suspends launcher/dialer | **Planned interlock:** default launcher + default dialer + emergency always allowlisted regardless of user config (DPM already refuses SystemUI/emergency, and on Android 11 the default launcher and dialer; WellGuard refuses Settings) |
+| App crashes at every start while apps are frozen | `LockoutFailsafe` runs before all other code and frees whatever is over (checked with a build that always crashes) |
+| Mistake in the first Zen schedule | 10-minute undo, 16 h daily limit, warning before saving (shipped) |
 | App malfunction traps user | Bounded sessions (concrete ends), unlock-gated resume, queued REMOVE_APP (planned), Settings/ADB/factory-reset exits documented at consent |
 | AP unavailable/compromised | TOTP (if built) is acceleration only; delay floor needs no second person |
 | Maintainer impersonation / key compromise | No master key exists (§2) |

@@ -2,6 +2,8 @@ package com.wellguard.services
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
+import android.provider.Settings
 import java.util.Calendar
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,6 +29,16 @@ data class ZenSchedule(
   /** True when [end] is at or before [start] on the clock, i.e. the window spans midnight. */
   val wrapsMidnight: Boolean get() = endMinuteOfDay <= startMinuteOfDay
 
+  /** 1..1440. The same start and end time means a full day. */
+  val lengthMinutes: Int
+    get() = (endMinuteOfDay - startMinuteOfDay).mod(MINUTES_PER_DAY).let { if (it == 0) MINUTES_PER_DAY else it }
+
+  val isTooLong: Boolean get() = lengthMinutes > MAX_LENGTH_MINUTES
+
+  /** Ends a too long window early, so every day has some free time and no mistake locks the phone for good. */
+  fun capped(): ZenSchedule =
+    if (isTooLong) copy(endMinuteOfDay = (startMinuteOfDay + MAX_LENGTH_MINUTES) % MINUTES_PER_DAY) else this
+
   fun toJson(): String = JSONObject().apply {
     put("startMinuteOfDay", startMinuteOfDay)
     put("endMinuteOfDay", endMinuteOfDay)
@@ -39,6 +51,10 @@ data class ZenSchedule(
   }.toString()
 
   companion object {
+    const val MAX_LENGTH_MINUTES = 16 * 60
+    private const val MINUTES_PER_DAY = 24 * 60
+
+    /** Every saved schedule passes here, so the length limit also covers old and queued ones. */
     fun fromJson(raw: String): ZenSchedule {
       val o = JSONObject(raw)
       return ZenSchedule(
@@ -50,7 +66,7 @@ data class ZenSchedule(
         isActive = o.optBoolean("isActive", false),
         id = o.optString("id", "default"),
         name = o.optString("name", "Default"),
-      )
+      ).capped()
     }
 
     private fun JSONArray.toIntList(): List<Int> = (0 until length()).map { getInt(it) }
@@ -58,13 +74,50 @@ data class ZenSchedule(
   }
 }
 
+/**
+ * When the first schedule was saved, in time since boot. The wall clock is not
+ * used: setting the date back would bring the undo back. A reboot ends it.
+ */
+data class FirstSave(val bootCount: Int, val elapsedMs: Long) {
+
+  /** Time left to undo, or 0. */
+  fun undoLeftMs(bootCountNow: Int, elapsedNow: Long): Long {
+    if (bootCount != bootCountNow || elapsedNow < elapsedMs) return 0
+    return (elapsedMs + UNDO_MS - elapsedNow).coerceAtLeast(0)
+  }
+
+  companion object {
+    const val UNDO_MS = 10 * 60_000L
+  }
+}
+
 class ZenScheduleStore(context: Context) {
+  private val resolver = context.applicationContext.contentResolver
   private val prefs =
     context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
   fun save(schedule: ZenSchedule) {
     prefs.edit().putString(key(schedule.id), schedule.toJson()).apply()
   }
+
+  /** Saves the very first schedule and opens its undo time. */
+  fun saveFirst(schedule: ZenSchedule) {
+    prefs.edit()
+      .putString(key(schedule.id), schedule.toJson())
+      .putString(KEY_ACTIVE_ID, schedule.id)
+      .putInt(KEY_FIRST_BOOT, bootCount())
+      .putLong(KEY_FIRST_ELAPSED, SystemClock.elapsedRealtime())
+      .apply()
+  }
+
+  /** Time left to undo the first save; 0 when there is nothing to undo. */
+  fun undoLeftMs(): Long {
+    if (!prefs.contains(KEY_FIRST_ELAPSED)) return 0
+    return FirstSave(prefs.getInt(KEY_FIRST_BOOT, -1), prefs.getLong(KEY_FIRST_ELAPSED, 0))
+      .undoLeftMs(bootCount(), SystemClock.elapsedRealtime())
+  }
+
+  private fun bootCount() = Settings.Global.getInt(resolver, Settings.Global.BOOT_COUNT, 0)
 
   fun loadById(id: String): ZenSchedule? =
     prefs.getString(key(id), null)
@@ -114,7 +167,7 @@ class ZenScheduleStore(context: Context) {
   fun clear() {
     val editor = prefs.edit()
     prefs.all.keys
-      .filter { it.startsWith(KEY_PREFIX) || it == KEY_ACTIVE_ID || it == LEGACY_KEY }
+      .filter { it.startsWith(KEY_PREFIX) || it in setOf(KEY_ACTIVE_ID, LEGACY_KEY, KEY_FIRST_BOOT, KEY_FIRST_ELAPSED) }
       .forEach { editor.remove(it) }
     editor.apply()
   }
@@ -138,6 +191,8 @@ class ZenScheduleStore(context: Context) {
     const val KEY_PREFIX = "schedule:"
     const val KEY_ACTIVE_ID = "activeId"
     const val LEGACY_KEY = "schedule"
+    const val KEY_FIRST_BOOT = "firstSaveBoot"
+    const val KEY_FIRST_ELAPSED = "firstSaveElapsed"
   }
 }
 

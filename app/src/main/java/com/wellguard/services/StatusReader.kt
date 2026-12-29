@@ -27,6 +27,8 @@ class StatusReader(context: Context) {
         .filter { it.phase == CycleState.Phase.FREEZE && !suspender.isSuspended(it.packageName) }
         .map { it.packageName }
         .toSet(),
+      zenIsTest = session?.isTest == true,
+      undoLeftMs = schedules.undoLeftMs(),
     )
   }
 

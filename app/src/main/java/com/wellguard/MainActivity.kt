@@ -1,9 +1,13 @@
 package com.wellguard
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
+import com.wellguard.services.LockoutFailsafe
+import com.wellguard.services.TimerForegroundService
 import com.wellguard.ui.AppShell
 import com.wellguard.ui.gate.GateViewModel
 import com.wellguard.ui.guards.GuardsViewModel
@@ -36,6 +40,12 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
+    if (LockoutFailsafe.run(this)) {
+      // Enforcement stopped at some point; let the service catch up.
+      val resume = Intent(this, TimerForegroundService::class.java)
+        .putExtra(TimerForegroundService.EXTRA_ACTION, TimerForegroundService.ACTION_RESUME)
+      ContextCompat.startForegroundService(this, resume)
+    }
     if (::gateViewModel.isInitialized) {
       gateViewModel.refresh()
     }

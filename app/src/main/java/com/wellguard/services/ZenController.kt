@@ -28,13 +28,15 @@ class ZenController(private val context: Context) {
 
   fun sessionEndsAt(): Long? = stateStore.load()?.sessionEndsAt
 
+  fun isTest(): Boolean = stateStore.load()?.isTest == true
+
   /**
    * Engage Zen: suspend all launchable packages outside the allowlist, and
    * release apps an earlier engage held that are allowed now. Records exactly
    * what Zen holds; if DPM refused everything, no session is recorded, so nothing
    * claims Zen is on.
    */
-  fun engage(schedule: ZenSchedule, sessionEndsAt: Long) {
+  fun engage(schedule: ZenSchedule, sessionEndsAt: Long, isTest: Boolean = false) {
     val allow = HashSet(schedule.allowedPackages)
     allow.addAll(suspender.neverSuspended())
     if (schedule.allowBrowser) resolveDefaultBrowser()?.let { allow.add(it) }
@@ -63,6 +65,7 @@ class ZenController(private val context: Context) {
         sessionStartedAt = System.currentTimeMillis(),
         sessionEndsAt = sessionEndsAt,
         suspendedByZen = held.toList(),
+        isTest = isTest,
       )
     )
     Log.i(TAG, "Zen engaged: suspended=${held.size} failed=${refused.size} released=${plan.release.size - stuck.size} endsAt=$sessionEndsAt")
