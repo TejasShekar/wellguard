@@ -1,6 +1,7 @@
 package com.wellguard.services
 
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -14,13 +15,11 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.wellguard.R
 import com.wellguard.WellGuardApp
+import com.wellguard.policy.DevicePolicyRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * Owns the use/freeze cycle for a single packageName. One service instance
@@ -45,6 +44,9 @@ class TimerForegroundService : Service() {
   private lateinit var zenController: ZenController
   private lateinit var zenScheduleStore: ZenScheduleStore
   private lateinit var pendingStore: PendingChangeStore
+  private lateinit var statusReader: StatusReader
+  private lateinit var devicePolicy: DevicePolicyRepository
+  private var blockedMessage: String? = null
   private val pendingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
   override fun onCreate() {
@@ -55,6 +57,8 @@ class TimerForegroundService : Service() {
     zenController = ZenController(this)
     zenScheduleStore = ZenScheduleStore(this)
     pendingStore = PendingChangeStore(this)
+    statusReader = StatusReader(this)
+    devicePolicy = DevicePolicyRepository(this)
     ensureChannel()
   }
 
@@ -66,7 +70,8 @@ class TimerForegroundService : Service() {
 
     // startForeground must be called within a few seconds of startForegroundService —
     // do this unconditionally so we don't get killed by ANR.
-    startForeground(NOTIFICATION_ID, buildNotification("WellGuard running"))
+    startForeground(NOTIFICATION_ID, buildStatusNotification(statusReader.read()))
+    val zenWasOn = zenController.isActive()
 
     when (action) {
       ACTION_START -> if (packageName != null) {
@@ -95,6 +100,7 @@ class TimerForegroundService : Service() {
     }
 
     refreshNotification()
+    if (zenController.isActive() != zenWasOn) notifyZenChanged()
 
     // Let the service exit only if there is genuinely no work: no active cycles
     // AND no active Zen session. A future-armed Zen start alarm will restart us.
@@ -339,8 +345,13 @@ class TimerForegroundService : Service() {
       return
     }
     due.forEach { change ->
+      val what = statusReader.text().describe(change) // before applying: it may delete the name
       runCatching { applyPending(change) }
-        .onFailure { Log.e(TAG, "pending apply failed ${change.type}: ${it.message}") }
+        .onSuccess { notifyUpdate(change.id.hashCode(), "Your change is done", what) }
+        .onFailure {
+          Log.e(TAG, "pending apply failed ${change.type}: ${it.message}")
+          notifyUpdate(change.id.hashCode(), "Your change failed", what)
+        }
       pendingStore.remove(change.id)
       Log.i(TAG, "pending applied ${change.type} pkg=${change.packageName}")
     }
@@ -479,9 +490,10 @@ class TimerForegroundService : Service() {
     Log.i(TAG, "firing freeze warning for $packageName")
     val seconds = WARNING_LEAD_MS / 1000
     val notification = NotificationCompat.Builder(this, WARNING_CHANNEL_ID)
-      .setContentTitle("WellGuard")
-      .setContentText("$packageName freezes in ${seconds}s — save your work")
-      .setSmallIcon(R.mipmap.ic_launcher)
+      .setContentTitle("${statusReader.appName(packageName)} freezes in $seconds seconds")
+      .setContentText("Save your work now.")
+      .setSmallIcon(R.drawable.ic_stat_wellguard)
+      .setContentIntent(PendingNotifier.openApp(this))
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setCategory(NotificationCompat.CATEGORY_REMINDER)
       .setAutoCancel(true)
@@ -522,8 +534,14 @@ class TimerForegroundService : Service() {
     val mgr = getSystemService(NotificationManager::class.java)
     if (mgr.getNotificationChannel(CHANNEL_ID) == null) {
       mgr.createNotificationChannel(
-        NotificationChannel(CHANNEL_ID, "WellGuard cycle", NotificationManager.IMPORTANCE_LOW)
-          .apply { description = "Persistent notification while a cycle is running" }
+        NotificationChannel(CHANNEL_ID, "Current status", NotificationManager.IMPORTANCE_LOW)
+          .apply { description = "Shows what is frozen and until when, while Zen or a guard is running" }
+      )
+    }
+    if (mgr.getNotificationChannel(UPDATE_CHANNEL_ID) == null) {
+      mgr.createNotificationChannel(
+        NotificationChannel(UPDATE_CHANNEL_ID, "Updates", NotificationManager.IMPORTANCE_DEFAULT)
+          .apply { description = "Zen started or ended, and waiting changes that are done" }
       )
     }
     if (mgr.getNotificationChannel(WARNING_CHANNEL_ID) == null) {
@@ -539,43 +557,70 @@ class TimerForegroundService : Service() {
     }
   }
 
+  /** Updates everything Android shows for us: the status notification and the frozen-app message. */
   private fun refreshNotification() {
-    val active = store.allActive()
-    val zenActive = zenController.isActive()
-    // Ask the system, so we never claim a freeze that did not happen.
-    val notFrozen = active.count {
-      it.phase == CycleState.Phase.FREEZE && !suspender.isSuspended(it.packageName)
+    val status = statusReader.read()
+    getSystemService(NotificationManager::class.java)
+      .notify(NOTIFICATION_ID, buildStatusNotification(status))
+    val message = statusReader.text().blocked(status)
+    if (message != blockedMessage) {
+      devicePolicy.setBlockedMessage(message)
+      blockedMessage = message
     }
-    val body = when {
-      notFrozen > 0 && active.size == 1 -> "${active.first().packageName} · could not be frozen"
-      notFrozen > 0 -> "${active.size} cycles · $notFrozen could not be frozen"
-      zenActive && active.isEmpty() -> "Zen mode active"
-      zenActive -> "Zen active · ${active.size} cycle(s)"
-      active.isEmpty() -> "Idle"
-      active.size == 1 -> {
-        val s = active.first()
-        val endsAt = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(s.phaseEndsAt))
-        "${s.packageName} · ${s.phase.name.lowercase()} until $endsAt"
-      }
-      else -> "${active.size} cycles running"
-    }
-    val mgr = getSystemService(NotificationManager::class.java)
-    mgr.notify(NOTIFICATION_ID, buildNotification(body))
   }
 
-  private fun buildNotification(body: String) =
-    NotificationCompat.Builder(this, CHANNEL_ID)
-      .setContentTitle("WellGuard")
-      .setContentText(body)
-      .setSmallIcon(R.mipmap.ic_launcher)
+  private fun buildStatusNotification(status: Status): Notification {
+    val text = statusReader.text()
+    val details = text.details(status)
+    return NotificationCompat.Builder(this, CHANNEL_ID)
+      .setContentTitle(text.title(status))
+      .setContentText(details.joinToString(" "))
+      .setStyle(NotificationCompat.BigTextStyle().bigText(details.joinToString("\n")))
+      .setSmallIcon(R.drawable.ic_stat_wellguard)
+      .setContentIntent(PendingNotifier.openApp(this))
+      .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
       .setOngoing(true)
+      .setOnlyAlertOnce(true)
       .setPriority(NotificationCompat.PRIORITY_LOW)
       .build()
+  }
+
+  private fun notifyZenChanged() {
+    val status = statusReader.read()
+    val text = statusReader.text()
+    if (status.zenOn) {
+      // The status notification stays and says the same, so this one goes away by itself.
+      notifyUpdate(ZEN_UPDATE_ID, "Zen started", text.title(status), timeoutMs = 10_000L)
+    } else {
+      val frozen = status.frozenGuards.size
+      notifyUpdate(
+        ZEN_UPDATE_ID,
+        "Zen ended",
+        if (frozen == 0) "Your apps work again." else "Guards still freeze $frozen of your apps.",
+      )
+    }
+  }
+
+  private fun notifyUpdate(id: Int, title: String, body: String, timeoutMs: Long = 0L) {
+    val notification = NotificationCompat.Builder(this, UPDATE_CHANNEL_ID)
+      .setContentTitle(title)
+      .setContentText(body)
+      .setSmallIcon(R.drawable.ic_stat_wellguard)
+      .setContentIntent(PendingNotifier.openApp(this))
+      .setAutoCancel(true)
+      .setTimeoutAfter(timeoutMs)
+      .build()
+    // Tagged, so these ids can't replace the status or queue notifications.
+    getSystemService(NotificationManager::class.java).notify(UPDATE_TAG, id, notification)
+  }
 
   companion object {
     private const val TAG = "WellGuardTimer"
     private const val CHANNEL_ID = "wellguard_timer"
     private const val WARNING_CHANNEL_ID = "wellguard_warnings"
+    private const val UPDATE_CHANNEL_ID = "wellguard_updates"
+    private const val UPDATE_TAG = "update"
+    private const val ZEN_UPDATE_ID = 1
     private const val NOTIFICATION_ID = 9101
     private const val WARNING_NOTIFICATION_BASE = 9200
     private const val MS_PER_MINUTE = 60_000L

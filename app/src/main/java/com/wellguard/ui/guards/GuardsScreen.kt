@@ -28,19 +28,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wellguard.data.AppConfig
 import com.wellguard.policy.InstalledApp
+import com.wellguard.services.ClockText
 import com.wellguard.services.PendingChange
-import com.wellguard.services.PendingNotifier
 import com.wellguard.services.PendingRepository
 import com.wellguard.ui.DelayedConfirmDialog
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.wellguard.ui.QueuedChangesCard
+import com.wellguard.ui.home.StatusViewModel
 import com.wellguard.ui.SectionLabel
 import com.wellguard.ui.WgBody
 import com.wellguard.ui.WgButton
@@ -54,10 +55,13 @@ import com.wellguard.ui.theme.LocalWgPalette
 import com.wellguard.ui.theme.WgSpace
 
 @Composable
-fun GuardsScreen(viewModel: GuardsViewModel, onError: (String?) -> Unit) {
+fun GuardsScreen(viewModel: GuardsViewModel, statusViewModel: StatusViewModel, onError: (String?) -> Unit) {
   val palette = LocalWgPalette.current
   val configs by viewModel.configs.collectAsState()
-  val running by viewModel.runningPackages.collectAsState()
+  val status by statusViewModel.status.collectAsStateWithLifecycle()
+  val text = statusViewModel.text()
+  val clock = ClockText.of(LocalContext.current)
+  val delayedUntil = clock.date(System.currentTimeMillis() + PendingRepository.DELAY_MS)
   var pickerOpen by rememberSaveable { mutableStateOf(false) }
   val pending by viewModel.pending.collectAsState()
   var confirmStopFor by remember { mutableStateOf<AppConfig?>(null) }
@@ -89,13 +93,7 @@ fun GuardsScreen(viewModel: GuardsViewModel, onError: (String?) -> Unit) {
     }
     if (guardPending.isNotEmpty()) {
       item {
-        WgCard {
-          SectionLabel("Queued changes")
-          guardPending.forEach { change ->
-            WgHint("${PendingNotifier.describe(change)} · takes effect ${formatDelayDate(change.effectiveAt)}")
-          }
-          WgHint("Queued changes cannot be cancelled.")
-        }
+        QueuedChangesCard(guardPending, status?.now ?: System.currentTimeMillis(), text)
       }
     }
     if (configs.isEmpty()) {
@@ -107,9 +105,14 @@ fun GuardsScreen(viewModel: GuardsViewModel, onError: (String?) -> Unit) {
       }
     }
     items(configs, key = { it.packageName }) { config ->
+      val cycle = status?.cycles?.firstOrNull { it.packageName == config.packageName }
       ConfigRow(
         config = config,
-        running = running.contains(config.packageName),
+        state = cycle?.let { text.guardState(it, status!!) },
+        frozen = status?.let { s ->
+          config.packageName in s.zenHeld || s.frozenGuards.any { it.packageName == config.packageName }
+        } == true,
+        clock = clock,
         onStart = { viewModel.startCycle(config) { onError(it) } },
         onStop = { confirmStopFor = config },
         onRemove = { confirmRemoveFor = config },
@@ -131,8 +134,8 @@ fun GuardsScreen(viewModel: GuardsViewModel, onError: (String?) -> Unit) {
   }
   confirmStopFor?.let { config ->
     DelayedConfirmDialog(
-      title = "Delay stopping ${config.appName}?",
-      body = "Stopping is queued for 7 days, until ${formatDelayDate(System.currentTimeMillis() + PendingRepository.DELAY_MS)}. The cycle keeps running until then. This cannot be cancelled.",
+      title = "Stop the ${config.appName} guard in 7 days?",
+      body = "Stopping is queued for 7 days, until $delayedUntil. The guard keeps running until then. This cannot be cancelled.",
       confirmLabel = "Queue stop",
       onDismiss = { confirmStopFor = null },
       onConfirm = {
@@ -144,8 +147,8 @@ fun GuardsScreen(viewModel: GuardsViewModel, onError: (String?) -> Unit) {
 
   confirmRemoveFor?.let { config ->
     DelayedConfirmDialog(
-      title = "Delay removing ${config.appName}?",
-      body = "Removal is queued for 7 days, until ${formatDelayDate(System.currentTimeMillis() + PendingRepository.DELAY_MS)}. The guard and any running cycle stay in place until then. This cannot be cancelled.",
+      title = "Remove the ${config.appName} guard in 7 days?",
+      body = "Removal is queued for 7 days, until $delayedUntil. The guard stays in place until then. This cannot be cancelled.",
       confirmLabel = "Queue removal",
       onDismiss = { confirmRemoveFor = null },
       onConfirm = {
@@ -159,7 +162,10 @@ fun GuardsScreen(viewModel: GuardsViewModel, onError: (String?) -> Unit) {
 @Composable
 private fun ConfigRow(
   config: AppConfig,
-  running: Boolean,
+  /** Null while the guard is not running. */
+  state: String?,
+  frozen: Boolean,
+  clock: ClockText,
   pendingStop: PendingChange?,
   pendingRemove: PendingChange?,
   onStart: () -> Unit,
@@ -174,21 +180,25 @@ private fun ConfigRow(
     ) {
       Column(modifier = Modifier.weight(1f)) {
         WgBody(config.appName, fontWeight = FontWeight.SemiBold)
-        WgMono(config.packageName)
+        WgHint(state?.replaceFirstChar(Char::uppercase) ?: "Not running. Tap Start to turn it on.")
       }
-      WgPill(label = if (running) "running" else "stopped", on = running)
+      WgPill(
+        label = when {
+          frozen -> "Frozen"
+          state != null -> "Open"
+          else -> "Off"
+        },
+        on = frozen,
+      )
     }
-    WgHint("use ${formatMinutes(config.useWindowMinutes)}m · freeze ${formatMinutes(config.freezeWindowMinutes)}m")
-    if (pendingStop != null) {
-      WgHint("Stop queued · takes effect ${formatDelayDate(pendingStop.effectiveAt)}")
-    }
-    if (pendingRemove != null) {
-      WgHint("Removal queued · takes effect ${formatDelayDate(pendingRemove.effectiveAt)}")
-    }
+    WgHint("Use ${formatMinutes(config.useWindowMinutes)} min, then frozen ${formatMinutes(config.freezeWindowMinutes)} min, again and again.")
+    if (pendingStop != null) WgHint("Stops ${clock.date(pendingStop.effectiveAt)}.")
+    if (pendingRemove != null) WgHint("Will be removed ${clock.date(pendingRemove.effectiveAt)}.")
     Row(horizontalArrangement = Arrangement.spacedBy(WgSpace.sm)) {
-      if (running) {
+      if (state != null) {
         WgButton(
-          label = "Stop",
+          label = if (pendingStop == null) "Stop" else "Stop waiting",
+          enabled = pendingStop == null,
           onClick = onStop,
           modifier = Modifier.weight(1f),
           variant = WgButtonVariant.Ghost,
@@ -201,7 +211,8 @@ private fun ConfigRow(
         )
       }
       WgButton(
-        label = "Remove",
+        label = if (pendingRemove == null) "Remove" else "Remove waiting",
+        enabled = pendingRemove == null,
         onClick = onRemove,
         modifier = Modifier.weight(1f),
         variant = WgButtonVariant.Danger,
@@ -373,6 +384,3 @@ private fun MinutesField(value: String, onValueChange: (String) -> Unit, placeho
 
 private fun formatMinutes(value: Double): String =
   if (value == value.toInt().toDouble()) value.toInt().toString() else value.toString()
-
-private fun formatDelayDate(epochMs: Long): String =
-  SimpleDateFormat("d MMM", Locale.US).format(Date(epochMs))

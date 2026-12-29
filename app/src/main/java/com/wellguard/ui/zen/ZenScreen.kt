@@ -1,6 +1,5 @@
 package com.wellguard.ui.zen
 
-import android.content.Context
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,18 +43,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wellguard.services.ZenSchedule
-import com.wellguard.services.ZenTime
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import com.wellguard.services.ClockText
 import com.wellguard.services.PendingChange
-import com.wellguard.services.PendingNotifier
+import com.wellguard.services.Status
+import com.wellguard.services.StatusText
+import com.wellguard.ui.QueuedChangesCard
+import com.wellguard.ui.home.StatusViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wellguard.services.PendingRepository
 import com.wellguard.ui.DelayedConfirmDialog
-import java.text.SimpleDateFormat
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
-import java.util.Date
-import java.util.Locale
 import com.wellguard.ui.SectionLabel
 import com.wellguard.ui.WgBody
 import com.wellguard.ui.WgButton
@@ -70,26 +68,15 @@ import com.wellguard.ui.theme.WgSpace
 
 private val DAY_LABELS = listOf("S", "M", "T", "W", "T", "F", "S")
 
-/** Clock time the way the phone shows it, so 4:00 AM can't be mistaken for 4:00 PM. */
-private fun formatMinuteOfDay(context: Context, minuteOfDay: Int): String {
-  val pattern = if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a"
-  return LocalTime.of(minuteOfDay / 60, minuteOfDay % 60)
-    .format(DateTimeFormatter.ofPattern(pattern, Locale.US))
-}
-
-/** Same, with the weekday: "Wed 4:00 AM". */
-private fun formatDayAndTime(context: Context, epochMs: Long): String {
-  val pattern = if (DateFormat.is24HourFormat(context)) "EEE HH:mm" else "EEE h:mm a"
-  return SimpleDateFormat(pattern, Locale.US).format(Date(epochMs))
-}
-
 @Composable
-fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
+fun ZenScreen(viewModel: ZenViewModel, statusViewModel: StatusViewModel, onError: (String?) -> Unit) {
   val palette = LocalWgPalette.current
   val saved by viewModel.schedule.collectAsState()
-  val zenActive by viewModel.isActive.collectAsState()
-  val sessionEndsAt by viewModel.sessionEndsAt.collectAsState()
-  val context = LocalContext.current
+  val status by statusViewModel.status.collectAsStateWithLifecycle()
+  val zenOn = status?.zenOn == true
+  val text = statusViewModel.text()
+  val clock = ClockText.of(LocalContext.current)
+  val delayedUntil = clock.date(System.currentTimeMillis() + PendingRepository.DELAY_MS)
   val pending by viewModel.pending.collectAsState()
   val profiles by viewModel.profiles.collectAsState()
   val apps by viewModel.apps.collectAsState()
@@ -101,7 +88,7 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
   var days by remember { mutableStateOf<Set<Int>>(emptySet()) }
   var allowBrowser by remember { mutableStateOf(false) }
   var isActive by remember { mutableStateOf(false) }
-  var loadedProfileId by remember { mutableStateOf<String?>(null) }
+  var loaded by remember { mutableStateOf<ZenSchedule?>(null) }
   var profileId by remember { mutableStateOf<String?>(null) }
   var profileName by remember { mutableStateOf("") }
   var confirmCreate by remember { mutableStateOf(false) }
@@ -111,22 +98,41 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
   var showEndPicker by remember { mutableStateOf(false) }
   var confirmSave by remember { mutableStateOf(false) }
   var confirmClear by remember { mutableStateOf(false) }
-  var confirmEnd by remember { mutableStateOf(false) }
+  var confirmFirst by remember { mutableStateOf(false) }
   var queuedSchedule by remember { mutableStateOf<ZenSchedule?>(null) }
 
+  fun draft() = ZenSchedule(
+    startMinuteOfDay = startMinute,
+    endMinuteOfDay = endMinute,
+    daysOfWeek = days.sorted(),
+    allowedPackages = allowed.sorted(),
+    allowBrowser = allowBrowser,
+    isActive = isActive,
+    id = profileId ?: "default",
+    name = profileName.ifBlank { "Default" },
+  )
+
+  fun ZenSchedule.sorted() =
+    copy(daysOfWeek = daysOfWeek.sorted(), allowedPackages = allowedPackages.sorted())
+
+  fun loadForm(schedule: ZenSchedule) {
+    allowed = schedule.allowedPackages.toSet()
+    startMinute = schedule.startMinuteOfDay
+    endMinute = schedule.endMinuteOfDay
+    days = schedule.daysOfWeek.toSet()
+    allowBrowser = schedule.allowBrowser
+    isActive = schedule.isActive
+    profileId = schedule.id
+    profileName = schedule.name
+    loaded = schedule
+  }
+
+  val unsaved = loaded.let { it != null && draft() != it.sorted() }
+
   LaunchedEffect(saved) {
+    // Show the saved schedule, but never overwrite edits the user has not saved.
     val schedule = saved
-    if (schedule != null && schedule.id != loadedProfileId) {
-      allowed = schedule.allowedPackages.toSet()
-      startMinute = schedule.startMinuteOfDay
-      endMinute = schedule.endMinuteOfDay
-      days = schedule.daysOfWeek.toSet()
-      allowBrowser = schedule.allowBrowser
-      isActive = schedule.isActive
-      profileId = schedule.id
-      profileName = schedule.name
-      loadedProfileId = schedule.id
-    }
+    if (schedule != null && (loaded == null || (!unsaved && schedule != loaded))) loadForm(schedule)
   }
 
   LaunchedEffect(Unit) {
@@ -138,16 +144,7 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
       onError("Pick at least one allowed app")
       return null
     }
-    return ZenSchedule(
-      startMinuteOfDay = startMinute,
-      endMinuteOfDay = endMinute,
-      daysOfWeek = days.sorted(),
-      allowedPackages = allowed.toList(),
-      allowBrowser = allowBrowser,
-      isActive = isActive,
-      id = profileId ?: "default",
-      name = profileName.ifBlank { "Default" },
-    )
+    return draft()
   }
 
   fun startNewProfile() {
@@ -178,11 +175,28 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
       ) {
         WgTitle("Zen mode")
-        WgPill(label = if (zenActive) "active" else "idle", on = zenActive)
+        WgPill(label = if (zenOn) "On now" else "Off now", on = zenOn)
       }
     }
     item {
-      WgHint("During the window only the apps you allow stay usable — everything else is suspended. Keeps the phone \"basic\" so mornings don't start on a scroll.")
+      WgHint("Zen freezes every app except the ones you choose, at the times you choose.")
+    }
+    item {
+      ZenNowCard(
+        status = status,
+        text = text,
+        appName = statusViewModel::appName,
+        onTest = {
+          onError(null)
+          viewModel.testStart { onError(it) }
+        },
+      )
+    }
+    val zenPending = pending.filter {
+      it.type != PendingChange.Type.STOP_CYCLE && it.type != PendingChange.Type.REMOVE_GUARD
+    }
+    if (zenPending.isNotEmpty()) {
+      item { QueuedChangesCard(zenPending, status?.now ?: System.currentTimeMillis(), text) }
     }
     item {
       WgCard {
@@ -190,7 +204,14 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
         if (profiles.isEmpty()) {
           WgHint("No profiles yet. Save a schedule below to create your first one.")
         }
+        val clearing = pending.firstOrNull { it.type == PendingChange.Type.CLEAR_ZEN }
         profiles.forEach { profile ->
+          val switching = pending.any {
+            it.type == PendingChange.Type.SWITCH_PROFILE && it.profileId == profile.id
+          }
+          val deleting = pending.firstOrNull {
+            it.type == PendingChange.Type.DELETE_PROFILE && it.profileId == profile.id
+          } ?: clearing
           Column {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -199,23 +220,26 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
             ) {
               Column(modifier = Modifier.weight(1f)) {
                 WgBody(profile.name, fontWeight = FontWeight.SemiBold)
-                WgMono(
-                  (if (profile.isActive) "enabled · " else "inactive · ") +
-                    "${profile.allowedPackages.size} allowed",
-                )
+                WgHint(text.window(profile))
+                if (!profile.isActive) WgHint("Its schedule is turned off.")
               }
               if (saved?.id == profile.id) {
-                WgPill(label = "active", on = true)
+                WgPill(label = "In use", on = true)
               } else {
                 WgButton(
-                  label = "Switch",
+                  label = if (switching) "Switch waiting" else "Switch",
                   onClick = { confirmSwitchFor = profile },
+                  enabled = !switching,
                   variant = WgButtonVariant.Ghost,
                 )
               }
             }
-            TextButton(onClick = { confirmDeleteFor = profile }) {
-              Text("Delete profile", color = LocalWgPalette.current.danger)
+            if (deleting != null) {
+              WgHint("Will be deleted ${clock.date(deleting.effectiveAt)}.")
+            } else {
+              TextButton(onClick = { confirmDeleteFor = profile }) {
+                Text("Delete profile", color = LocalWgPalette.current.danger)
+              }
             }
           }
         }
@@ -225,12 +249,22 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
           modifier = Modifier.fillMaxWidth(),
           variant = WgButtonVariant.Ghost,
         )
-        WgHint("Your first profile saves instantly. Creating, switching, deleting and editing profiles take effect after a 7-day delay.")
+        if (profiles.size > 1 && clearing == null) {
+          TextButton(
+            onClick = {
+              onError(null)
+              confirmClear = true
+            },
+          ) {
+            Text("Delete all profiles", color = LocalWgPalette.current.danger)
+          }
+        }
+        WgHint("Your first profile works at once. Adding, switching, editing and deleting profiles take 7 days.")
       }
     }
     item {
       WgCard {
-        SectionLabel("Profile name")
+        SectionLabel(if (profiles.any { it.id == profileId }) "Edit profile" else "New profile")
         OutlinedTextField(
           value = profileName,
           onValueChange = { profileName = it },
@@ -248,25 +282,6 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
         )
       }
     }
-    val zenPending = pending.filter {
-      it.type == PendingChange.Type.SAVE_ZEN ||
-        it.type == PendingChange.Type.CLEAR_ZEN ||
-        it.type == PendingChange.Type.END_ZEN_NOW ||
-        it.type == PendingChange.Type.CREATE_PROFILE ||
-        it.type == PendingChange.Type.SWITCH_PROFILE ||
-        it.type == PendingChange.Type.DELETE_PROFILE
-    }
-    if (zenPending.isNotEmpty()) {
-      item {
-        WgCard {
-          SectionLabel("Queued changes")
-          zenPending.forEach { change ->
-            WgHint("${PendingNotifier.describe(change)} · takes effect ${formatDelayDate(change.effectiveAt)}")
-          }
-          WgHint("Queued changes cannot be cancelled.")
-        }
-      }
-    }
     item {
       WgCard {
         Row(
@@ -274,7 +289,7 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          SectionLabel("Enable schedule")
+          SectionLabel("Turn schedule on")
           Switch(
             checked = isActive,
             onCheckedChange = { isActive = it },
@@ -287,7 +302,9 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
             ),
           )
         }
-        WgHint("When on, Zen engages automatically during the window below.")
+        WgHint(
+          if (isActive) "On: Zen starts by itself at the times below." else "Off: Zen will not start by itself.",
+        )
       }
     }
     item {
@@ -300,7 +317,7 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
               modifier = Modifier.fillMaxWidth(),
             ) {
               Text(
-                text = formatMinuteOfDay(context, startMinute),
+                text = clock.minuteOfDay(startMinute),
                 fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                 fontSize = 15.sp,
                 color = palette.text,
@@ -314,7 +331,7 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
               modifier = Modifier.fillMaxWidth(),
             ) {
               Text(
-                text = formatMinuteOfDay(context, endMinute),
+                text = clock.minuteOfDay(endMinute),
                 fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                 fontSize = 15.sp,
                 color = palette.text,
@@ -322,7 +339,7 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
             }
           }
         }
-        WgHint("End before start = crosses midnight.")
+        if (endMinute <= startMinute) WgHint("The end is not after the start, so Zen ends the next day.")
       }
     }
     item {
@@ -384,8 +401,8 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
     }
     item {
       WgCard {
-        SectionLabel("Allowlist (${allowed.size} selected)")
-        WgHint("Pick the apps that stay usable — calls, messages, camera, etc.")
+        SectionLabel("Apps that stay open (${allowed.size} selected)")
+        WgHint("Choose what you need: calls, messages, camera. Settings always stays open. A frozen Clock app may not ring your alarm.")
         if (loadingApps) {
           Box(
             modifier = Modifier
@@ -427,89 +444,66 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
       }
     }
     item {
-      WgButton(
-        label = "Save schedule",
-        onClick = {
-          onError(null)
-          val built = buildSchedule()
-          if (built != null) {
-            val isNewProfile = profiles.none { it.id == built.id }
-            if (profiles.isEmpty() && saved == null) {
-              viewModel.saveSchedule(built) { onError(it) }
-            } else if (isNewProfile) {
-              queuedSchedule = built
-              confirmCreate = true
-            } else {
-              queuedSchedule = built
-              confirmSave = true
+      val waitingEdit = pending.firstOrNull {
+        it.type == PendingChange.Type.SAVE_ZEN && it.profileId == profileId
+      }
+      Column(verticalArrangement = Arrangement.spacedBy(WgSpace.sm)) {
+        if (unsaved) {
+          WgHint("You have changes that are not saved. The schedule at the top stays in use.")
+        }
+        if (waitingEdit != null) {
+          WgHint("A change to this profile already waits until ${clock.date(waitingEdit.effectiveAt)}. Saving again replaces it and starts a new 7-day wait.")
+        }
+        WgButton(
+          label = "Save schedule",
+          onClick = {
+            onError(null)
+            queuedSchedule = buildSchedule()
+            when {
+              queuedSchedule == null -> Unit
+              profiles.isEmpty() && saved == null -> confirmFirst = true
+              profiles.none { it.id == queuedSchedule?.id } -> confirmCreate = true
+              else -> confirmSave = true
             }
-          }
-        },
-        modifier = Modifier.fillMaxWidth(),
-      )
-    }
-    item {
-      val endsAt = sessionEndsAt
-      val schedule = saved
-      WgHint(
-        when {
-          zenActive && endsAt != null ->
-            "Zen is on until ${formatDayAndTime(context, endsAt)}. Frozen apps are grey on the home screen."
-          schedule == null -> "Zen is off. Save a schedule first."
-          !schedule.isActive -> "Zen is off, and the saved schedule is not enabled."
-          else -> {
-            val next = ZenTime.nextStartMillis(schedule, System.currentTimeMillis())
-            "Zen is off now. Next start: ${formatDayAndTime(context, next)}."
-          }
-        },
-      )
-    }
-    item {
-      Row(horizontalArrangement = Arrangement.spacedBy(WgSpace.sm)) {
-        WgButton(
-          label = "Test: start 1 min",
-          onClick = {
-            onError(null)
-            viewModel.testStart { onError(it) }
           },
-          modifier = Modifier.weight(1f),
-          variant = WgButtonVariant.Ghost,
-        )
-        WgButton(
-          label = "End now",
-          onClick = {
-            onError(null)
-            confirmEnd = true
-          },
-          modifier = Modifier.weight(1f),
-          variant = WgButtonVariant.Ghost,
+          modifier = Modifier.fillMaxWidth(),
         )
       }
     }
-    item {
-      WgButton(
-        label = "Clear schedule",
-        onClick = {
-          onError(null)
-          if (saved != null) {
-            confirmClear = true
-          }
-        },
-        modifier = Modifier.fillMaxWidth(),
-        variant = WgButtonVariant.Danger,
-      )
-    }
+  }
+
+  if (confirmFirst) {
+    DelayedConfirmDialog(
+      title = if (isActive) "Start this schedule?" else "Save with the schedule turned off?",
+      body = if (isActive) {
+        "Zen will run: ${text.window(draft())}. ${allowed.size + 1} apps stay open, counting Settings. " +
+          "It works at once. Later changes take 7 days."
+      } else {
+        "Zen will not start by itself, because \"Turn schedule on\" is off. Turning it on later takes 7 days."
+      },
+      confirmLabel = if (isActive) "Start" else "Save anyway",
+      onDismiss = { confirmFirst = false },
+      onConfirm = {
+        queuedSchedule?.let { schedule ->
+          viewModel.saveSchedule(schedule) { onError(it) }
+          loadForm(schedule)
+        }
+        queuedSchedule = null
+        confirmFirst = false
+      },
+    )
   }
 
   if (confirmSave) {
     DelayedConfirmDialog(
-      title = "Queue Zen change?",
-      body = "Changes to an existing schedule take effect after 7 days, on ${formatDelayDate(System.currentTimeMillis() + PendingRepository.DELAY_MS)}. The current schedule stays in force until then. This cannot be cancelled.",
+      title = "Change this profile in 7 days?",
+      body = "Changes to an existing schedule take effect after 7 days, on $delayedUntil. The current schedule stays in force until then. This cannot be cancelled.",
       confirmLabel = "Queue change",
       onDismiss = { confirmSave = false },
       onConfirm = {
         queuedSchedule?.let { schedule -> viewModel.saveSchedule(schedule) { onError(it) } }
         queuedSchedule = null
+        saved?.let { loadForm(it) } // the saved schedule is still the one in use
         confirmSave = false
       },
     )
@@ -517,43 +511,27 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
 
   if (confirmClear) {
     DelayedConfirmDialog(
-      title = "Queue clearing Zen?",
-      body = "Clearing the schedule is queued for 7 days, until ${formatDelayDate(System.currentTimeMillis() + PendingRepository.DELAY_MS)}. Zen stays armed until then. This cannot be cancelled.",
+      title = "Delete all profiles in 7 days?",
+      body = "All profiles are deleted on $delayedUntil. Until then Zen keeps running on its schedule. This cannot be cancelled.",
       confirmLabel = "Queue clear",
       onDismiss = { confirmClear = false },
       onConfirm = {
         viewModel.clearSchedule { onError(it) }
-        allowed = emptySet()
-        days = emptySet()
-        isActive = false
-        allowBrowser = false
         confirmClear = false
-      },
-    )
-  }
-
-  if (confirmEnd) {
-    DelayedConfirmDialog(
-      title = "Queue ending Zen?",
-      body = "Ending the current Zen session is queued for 7 days, until ${formatDelayDate(System.currentTimeMillis() + PendingRepository.DELAY_MS)}. This session will end on its own long before then; the queued end applies to whatever session is active when it takes effect.",
-      confirmLabel = "Queue end",
-      onDismiss = { confirmEnd = false },
-      onConfirm = {
-        viewModel.endZenNow { onError(it) }
-        confirmEnd = false
       },
     )
   }
 
   if (confirmCreate) {
     DelayedConfirmDialog(
-      title = "Queue new profile?",
-      body = "The new profile will be created and activated after 7 days, on ${formatDelayDate(System.currentTimeMillis() + PendingRepository.DELAY_MS)}. Your current profile stays in force until then. This cannot be cancelled.",
+      title = "Add this profile in 7 days?",
+      body = "The new profile will be created and activated after 7 days, on $delayedUntil. Your current profile stays in force until then. This cannot be cancelled.",
       confirmLabel = "Queue profile",
       onDismiss = { confirmCreate = false },
       onConfirm = {
         queuedSchedule?.let { schedule -> viewModel.createProfile(schedule) { onError(it) } }
         queuedSchedule = null
+        saved?.let { loadForm(it) }
         confirmCreate = false
       },
     )
@@ -561,8 +539,8 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
 
   confirmSwitchFor?.let { profile ->
     DelayedConfirmDialog(
-      title = "Queue switch to ${profile.name}?",
-      body = "Switching profiles takes effect after 7 days, on ${formatDelayDate(System.currentTimeMillis() + PendingRepository.DELAY_MS)}. The current profile stays active until then. This cannot be cancelled.",
+      title = "Switch to ${profile.name} in 7 days?",
+      body = "Switching profiles takes effect after 7 days, on $delayedUntil. The current profile stays active until then. This cannot be cancelled.",
       confirmLabel = "Queue switch",
       onDismiss = { confirmSwitchFor = null },
       onConfirm = {
@@ -574,8 +552,8 @@ fun ZenScreen(viewModel: ZenViewModel, onError: (String?) -> Unit) {
 
   confirmDeleteFor?.let { profile ->
     DelayedConfirmDialog(
-      title = "Queue deleting ${profile.name}?",
-      body = "Deleting this profile takes effect after 7 days, on ${formatDelayDate(System.currentTimeMillis() + PendingRepository.DELAY_MS)}. If it is the active profile, Zen turns off then. This cannot be cancelled.",
+      title = "Delete ${profile.name} in 7 days?",
+      body = "This profile is deleted on $delayedUntil. Until then it keeps running on its schedule. This cannot be cancelled.",
       confirmLabel = "Queue delete",
       onDismiss = { confirmDeleteFor = null },
       onConfirm = {
@@ -640,5 +618,38 @@ private fun ZenTimePickerDialog(
   )
 }
 
-private fun formatDelayDate(epochMs: Long): String =
-  SimpleDateFormat("d MMM", Locale.US).format(Date(epochMs))
+/** What is saved and running now. The form below it is only a draft. */
+@Composable
+private fun ZenNowCard(
+  status: Status?,
+  text: StatusText,
+  appName: (String) -> String,
+  onTest: () -> Unit,
+) {
+  WgCard {
+    SectionLabel("Now")
+    if (status == null) return@WgCard
+    WgBody(
+      if (status.zenOn) text.zenTitle(status) else text.nextZen(status),
+      fontWeight = FontWeight.SemiBold,
+    )
+    val schedule = status.schedule
+    if (schedule != null) {
+      WgHint("Schedule \"${schedule.name}\": ${text.window(schedule)}.")
+      val open = schedule.allowedPackages.map(appName) + "Settings" +
+        if (schedule.allowBrowser) listOf("your browser") else emptyList()
+      WgHint("Stays open in Zen: ${open.distinct().joinToString()}.")
+    }
+    if (status.zenOn) {
+      WgHint("Zen can't be ended early. It ends by itself.")
+    } else {
+      WgButton(
+        label = "Test: start 1 min",
+        onClick = onTest,
+        modifier = Modifier.fillMaxWidth(),
+        variant = WgButtonVariant.Ghost,
+        enabled = schedule != null,
+      )
+    }
+  }
+}

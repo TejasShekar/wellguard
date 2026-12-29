@@ -2,32 +2,15 @@ package com.wellguard.services
 
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 class CycleController(context: Context) {
 
   private val appContext = context.applicationContext
   private val store = CycleStateStore(appContext)
-
-  private fun computeRunning(): Set<String> = store.allActive().map { it.packageName }.toSet()
-
-  private val _runningPackages = MutableStateFlow(computeRunning())
-  val runningPackages: StateFlow<Set<String>> = _runningPackages.asStateFlow()
-
-  private val changeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-    _runningPackages.value = computeRunning()
-  }
-
-  init {
-    store.addChangeListener(changeListener)
-  }
 
   fun startCycle(packageName: String, useMinutes: Double, freezeMinutes: Double) {
     val intent = Intent(appContext, TimerForegroundService::class.java).apply {

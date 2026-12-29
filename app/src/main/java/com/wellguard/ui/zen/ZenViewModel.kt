@@ -17,8 +17,6 @@ class ZenViewModel(application: Application) : AndroidViewModel(application) {
   private val container = (application as WellGuardApp).container
 
   val schedule: StateFlow<ZenSchedule?> = container.zen.schedule
-  val isActive: StateFlow<Boolean> = container.zen.isActive
-  val sessionEndsAt: StateFlow<Long?> = container.zen.sessionEndsAt
   val pending: StateFlow<List<PendingChange>> = container.pending.pending
   val profiles: StateFlow<List<ZenSchedule>> = container.zen.profiles
 
@@ -75,14 +73,6 @@ class ZenViewModel(application: Application) : AndroidViewModel(application) {
       }
     } catch (e: Exception) {
       onError("start Zen now failed: ${e.message}")
-    }
-  }
-
-  fun endZenNow(onError: (String) -> Unit) {
-    try {
-      container.pending.requestEndZenNow()
-    } catch (e: Exception) {
-      onError("end Zen now failed: ${e.message}")
     }
   }
 

@@ -51,6 +51,7 @@ class GateViewModel(application: Application) : AndroidViewModel(application) {
           Manifest.permission.POST_NOTIFICATIONS,
         ) == PackageManager.PERMISSION_GRANTED
       }
+    container.devicePolicy.describeDevice() // Device Owner may have been set just now
     return GateState(
       deviceOwner = container.devicePolicy.isDeviceOwner(),
       postNotifications = postNotifications,

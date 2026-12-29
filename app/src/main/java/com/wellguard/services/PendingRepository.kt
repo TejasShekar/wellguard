@@ -45,10 +45,6 @@ class PendingRepository(context: Context) {
     enqueue(PendingChange.Type.CLEAR_ZEN, null, null)
   }
 
-  fun requestEndZenNow() {
-    enqueue(PendingChange.Type.END_ZEN_NOW, null, null)
-  }
-
   fun requestCreateProfile(schedule: ZenSchedule) {
     enqueue(PendingChange.Type.CREATE_PROFILE, null, schedule.toJson())
   }
