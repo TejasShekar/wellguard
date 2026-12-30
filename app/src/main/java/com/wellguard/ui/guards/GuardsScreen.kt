@@ -87,7 +87,7 @@ fun GuardsScreen(viewModel: GuardsViewModel, statusViewModel: StatusViewModel, o
   ) {
     item { WgTitle("Guards") }
     item {
-      WgHint("Each guarded app runs a use → freeze cycle. During freeze it's blocked at the OS level and can't be opened.")
+      WgHint("A guard freezes one app for a while: on a timer, or when you open it too often. A frozen app can't be opened.")
     }
     val guardPending = pending.filter {
       it.type == PendingChange.Type.STOP_CYCLE || it.type == PendingChange.Type.REMOVE_GUARD
@@ -101,7 +101,7 @@ fun GuardsScreen(viewModel: GuardsViewModel, statusViewModel: StatusViewModel, o
       item {
         WgCard {
           SectionLabel("No apps guarded")
-          WgHint("Add an app to set its use and freeze windows.")
+          WgHint("Add an app and choose its rule.")
         }
       }
     }
@@ -114,6 +114,7 @@ fun GuardsScreen(viewModel: GuardsViewModel, statusViewModel: StatusViewModel, o
           config.packageName in s.zenHeld || s.frozenGuards.any { it.packageName == config.packageName }
         } == true,
         clock = clock,
+        rule = text.rule(config.openLimit, config.useWindowMinutes, config.freezeWindowMinutes),
         onStart = { viewModel.startCycle(config) { onError(it) } },
         onStop = { confirmStopFor = config },
         onRemove = { confirmRemoveFor = config },
@@ -167,6 +168,7 @@ private fun ConfigRow(
   state: String?,
   frozen: Boolean,
   clock: ClockText,
+  rule: String,
   pendingStop: PendingChange?,
   pendingRemove: PendingChange?,
   onStart: () -> Unit,
@@ -192,7 +194,7 @@ private fun ConfigRow(
         on = frozen,
       )
     }
-    WgHint("Use ${formatMinutes(config.useWindowMinutes)} min, then frozen ${formatMinutes(config.freezeWindowMinutes)} min, again and again.")
+    WgHint(rule)
     if (pendingStop != null) WgHint("Stops ${clock.date(pendingStop.effectiveAt)}.")
     if (pendingRemove != null) WgHint("Will be removed ${clock.date(pendingRemove.effectiveAt)}.")
     Row(horizontalArrangement = Arrangement.spacedBy(WgSpace.sm)) {
@@ -235,6 +237,15 @@ private fun AddAppScreen(
   var picked by remember { mutableStateOf<InstalledApp?>(null) }
   var useMin by rememberSaveable { mutableStateOf("10") }
   var freezeMin by rememberSaveable { mutableStateOf("60") }
+  var countOpens by rememberSaveable { mutableStateOf(false) }
+  var maxOpens by rememberSaveable { mutableStateOf("5") }
+
+  /** Each rule has its own good starting numbers. */
+  fun chooseRule(opens: Boolean) {
+    countOpens = opens
+    useMin = if (opens) "60" else "10"
+    freezeMin = if (opens) "30" else "60"
+  }
 
   LaunchedEffect(Unit) {
     viewModel.loadAppsIfEmpty { onError(it) }
@@ -242,17 +253,22 @@ private fun AddAppScreen(
 
   fun resetAndClose() {
     picked = null
-    useMin = "10"
-    freezeMin = "60"
+    chooseRule(opens = false)
+    maxOpens = "5"
     onClose()
   }
 
   fun handleSave() {
     val choice = picked ?: return
     onError(null)
+    val opens = if (countOpens) maxOpens.toIntOrNull() ?: 0 else 0
+    if (countOpens && opens !in 1..CycleState.MAX_OPENS) {
+      onError("Opens must be a whole number from 1 to ${CycleState.MAX_OPENS}")
+      return
+    }
     val useNum = useMin.toDoubleOrNull()
     if (useNum == null || !CycleState.isValidWindow(useNum)) {
-      onError("Use time must be more than 0 and at most 1440 minutes (24 hours)")
+      onError("${if (countOpens) "Counting time" else "Use time"} must be more than 0 and at most 1440 minutes (24 hours)")
       return
     }
     val freezeNum = freezeMin.toDoubleOrNull()
@@ -260,7 +276,7 @@ private fun AddAppScreen(
       onError("Freeze time must be more than 0 and at most 1440 minutes (24 hours)")
       return
     }
-    viewModel.saveConfig(choice.packageName, choice.appName, useNum, freezeNum) { onError(it) }
+    viewModel.saveConfig(choice.packageName, choice.appName, useNum, freezeNum, opens) { onError(it) }
     resetAndClose()
   }
 
@@ -278,7 +294,7 @@ private fun AddAppScreen(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      WgTitle(if (picked == null) "Pick an app" else "Configure cycle")
+      WgTitle(if (picked == null) "Pick an app" else "Choose the rule")
       Text(
         text = "Cancel",
         fontSize = 15.sp,
@@ -335,14 +351,43 @@ private fun AddAppScreen(
           WgMono(choice.packageName)
         }
         WgCard {
-          SectionLabel("Use window (minutes)")
-          MinutesField(value = useMin, onValueChange = { useMin = it }, placeholder = "10")
-          WgHint("How long the app stays usable each cycle. Decimals OK (0.333 ≈ 20s).")
+          SectionLabel("When to freeze")
+          Row(horizontalArrangement = Arrangement.spacedBy(WgSpace.sm)) {
+            listOf(false to "On a timer", true to "Too many opens").forEach { (opens, label) ->
+              WgButton(
+                label = label,
+                onClick = { if (countOpens != opens) chooseRule(opens) },
+                modifier = Modifier.weight(1f),
+                variant = if (countOpens == opens) WgButtonVariant.Primary else WgButtonVariant.Ghost,
+              )
+            }
+          }
+          WgHint(
+            if (countOpens) {
+              "The app stays open until you open it too often. Coming back within 30 seconds counts as the same visit."
+            } else {
+              "The app is open for some minutes, then frozen, again and again, even if you don't use it."
+            },
+          )
+        }
+        if (countOpens) {
+          WgCard {
+            SectionLabel("Opens allowed")
+            MinutesField(value = maxOpens, onValueChange = { maxOpens = it }, placeholder = "5")
+            WgHint("One more open freezes the app.")
+          }
         }
         WgCard {
-          SectionLabel("Freeze window (minutes)")
-          MinutesField(value = freezeMin, onValueChange = { freezeMin = it }, placeholder = "60")
-          WgHint("How long the app is blocked between use windows.")
+          SectionLabel(if (countOpens) "Counted over (minutes)" else "Open for (minutes)")
+          MinutesField(value = useMin, onValueChange = { useMin = it }, placeholder = if (countOpens) "60" else "10")
+          WgHint(
+            if (countOpens) "60 means: opens in the last hour." else "How long the app stays open each time. Decimals are OK (0.333 is about 20 seconds).",
+          )
+        }
+        WgCard {
+          SectionLabel("Frozen for (minutes)")
+          MinutesField(value = freezeMin, onValueChange = { freezeMin = it }, placeholder = if (countOpens) "30" else "60")
+          WgHint(if (countOpens) "After that, the count starts again." else "How long the app is frozen each time.")
         }
         Row(horizontalArrangement = Arrangement.spacedBy(WgSpace.sm)) {
           WgButton(
@@ -389,6 +434,3 @@ private fun MinutesField(value: String, onValueChange: (String) -> Unit, placeho
     ),
   )
 }
-
-private fun formatMinutes(value: Double): String =
-  if (value == value.toInt().toDouble()) value.toInt().toString() else value.toString()

@@ -29,6 +29,7 @@ class StatusReader(context: Context) {
         .toSet(),
       zenIsTest = session?.isTest == true,
       undoLeftMs = schedules.undoLeftMs(),
+      opens = OpenCounts.latest,
     )
   }
 

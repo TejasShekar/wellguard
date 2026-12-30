@@ -68,6 +68,17 @@ class StatusTextTest {
   }
 
   @Test
+  fun guardsThatCountOpensShowTheCount() {
+    val guard = cycle("chrome", CycleState.Phase.USE, 0).copy(useWindowMinutes = 60.0, freezeWindowMinutes = 30.0, openLimit = 5)
+    val s = status(cycles = listOf(guard)).copy(opens = mapOf("chrome" to 2))
+    assertEquals("open, opened 2 of 5 times in 1 h", text.guardState(guard, s))
+    assertTrue("usage access" in text.guardState(guard, s.copy(opens = null)))
+    assertEquals("frozen until 5:07 PM", text.guardState(guard.entering(CycleState.Phase.FREEZE, now), s))
+    assertEquals("You can open it 5 times in 1 h. One more open freezes it for 30 min.", text.rule(5, 60.0, 30.0))
+    assertEquals("Use 10 min, then frozen 1 h, again and again.", text.rule(0, 10.0, 60.0))
+  }
+
+  @Test
   fun guardsShowNamesAndTimes() {
     val s = status(
       cycles = listOf(cycle("chrome", CycleState.Phase.FREEZE, 30), cycle("mail", CycleState.Phase.USE, 5)),

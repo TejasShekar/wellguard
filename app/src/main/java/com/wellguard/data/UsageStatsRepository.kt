@@ -1,6 +1,7 @@
 package com.wellguard.data
 
 import android.app.AppOpsManager
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,9 @@ data class UsageRecord(
   val totalTimeInForegroundMs: Long,
   val lastTimeUsed: Long,
 )
+
+/** A screen of an app came to the front ([opened]) or left it. */
+data class AppEvent(val packageName: String, val time: Long, val opened: Boolean)
 
 class UsageStatsRepository(context: Context) {
 
@@ -32,6 +36,22 @@ class UsageStatsRepository(context: Context) {
         lastTimeUsed = usage.lastTimeUsed,
       )
     } ?: emptyList()
+  }
+
+  /** Oldest first. */
+  fun appEvents(startTimeMs: Long, endTimeMs: Long): List<AppEvent> {
+    val manager =
+      appContext.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+    val events = manager.queryEvents(startTimeMs, endTimeMs) ?: return emptyList()
+    val event = UsageEvents.Event()
+    return buildList {
+      while (events.getNextEvent(event)) {
+        val opened = event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+        if (opened || event.eventType == UsageEvents.Event.ACTIVITY_PAUSED) {
+          add(AppEvent(event.packageName, event.timeStamp, opened))
+        }
+      }
+    }
   }
 
   fun hasUsageStatsPermission(): Boolean {
